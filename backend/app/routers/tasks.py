@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/tasks", tags=["任务"])
 def list_tasks(
     project_id: int | None = Query(None),
     requirement_id: int | None = Query(None),
-    status: str | None = Query(None, description="todo / doing / done / cancelled"),
+    status: str | None = Query(None, description="todo / doing / done / cancelled；active 表示未取消（todo+doing+done），用于看板分页"),
     priority: str | None = Query(None),
     assignee: str | None = Query(None, description="负责人：ID、姓名、me 或 ai"),
     assignee_id: int | None = Query(None),

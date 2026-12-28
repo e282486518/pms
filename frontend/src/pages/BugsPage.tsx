@@ -6,7 +6,7 @@ import { errorMessage, useApp } from "../lib/store";
 import { useDebounced, useOpenFromQuery } from "../lib/hooks";
 import { labelOf, timeAgo } from "../lib/format";
 import type { Bug } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, PageLoading, PriorityLabel, SelectField, Spinner, StatusPill } from "../components/ui";
+import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, SelectField, Spinner, StatusPill } from "../components/ui";
 
 export function BugsPage() {
   const { version, meta, openForm, openDrawer } = useApp();
@@ -18,12 +18,16 @@ export function BugsPage() {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const defaultAssignee = meta?.current_user.id ? String(meta.current_user.id) : "all";
   const [projectId, setProjectId] = useState("all");
   const [status, setStatus] = useState("all");
   const [severity, setSeverity] = useState("all");
-  const [assignee, setAssignee] = useState("all");
+  // 默认只展示当前登录成员负责的 BUG
+  const [assignee, setAssignee] = useState<string>(() => defaultAssignee);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => {
@@ -42,6 +46,8 @@ export function BugsPage() {
         severity: severity === "all" ? undefined : severity,
         assignee: assignee === "all" ? undefined : assignee,
         q: debouncedQuery.trim() || undefined,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -52,11 +58,20 @@ export function BugsPage() {
       setLoading(false);
       setFetching(false);
     }
-  }, [projectId, status, severity, assignee, debouncedQuery]);
+  }, [projectId, status, severity, assignee, debouncedQuery, page, pageSize]);
 
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [projectId, status, severity, assignee, debouncedQuery]);
+
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (page > pages) setPage(pages);
+  }, [page, pages]);
 
   const stats = useMemo(() => {
     const open = items.filter((b) => b.status === "open" || b.status === "confirmed");
@@ -76,13 +91,14 @@ export function BugsPage() {
     [meta],
   );
 
-  const hasFilters = projectId !== "all" || status !== "all" || severity !== "all" || assignee !== "all" || query.trim() !== "";
+  const hasFilters = projectId !== "all" || status !== "all" || severity !== "all" || assignee !== defaultAssignee || query.trim() !== "";
   const resetFilters = () => {
     setProjectId("all");
     setStatus("all");
     setSeverity("all");
-    setAssignee("all");
+    setAssignee(defaultAssignee);
     setQuery("");
+    setPage(1);
   };
 
   return (
@@ -91,7 +107,7 @@ export function BugsPage() {
         <div className="page-header">
           <div className="page-header-main">
             <h1 className="page-title">BUG</h1>
-            <p className="page-subtitle">记录现象、复现步骤与环境，跟完「确认 → 解决 → 关闭」的每一步。当前 {total} 个结果。</p>
+            <p className="page-subtitle">默认展示当前登录成员负责的 BUG（可切换负责人查看全部）；记录现象、复现步骤与环境，跟完「确认 → 解决 → 关闭」的每一步。当前 {total} 个结果。</p>
           </div>
           <div className="page-actions">
             <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={() => openForm("bug")}>
@@ -246,10 +262,17 @@ export function BugsPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="table-foot">
-                  <span>共 {total} 个 BUG</span>
-                  <span>点击任意一行查看复现步骤、解决方案与评论</span>
-                </div>
+                <Pager
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  itemLabel="个 BUG"
+                  onPageChange={setPage}
+                  onPageSizeChange={(n) => {
+                    setPageSize(n);
+                    setPage(1);
+                  }}
+                />
               </>
             )}
           </div>

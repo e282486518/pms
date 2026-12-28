@@ -31,6 +31,7 @@ from app.database import Base  # noqa: E402
 # 按外键依赖排序：父表在前，子表在后
 TABLES = [
     models.User.__table__,
+    models.UserSession.__table__,
     models.Project.__table__,
     models.Requirement.__table__,
     models.Task.__table__,

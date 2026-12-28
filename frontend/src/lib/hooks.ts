@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApp } from "./store";
 import type { EntityType } from "./types";
@@ -16,6 +16,38 @@ export function useOpenFromQuery(type: EntityType) {
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, setSearchParams, type, openDrawer]);
+}
+
+/** 客户端分页：默认每页 20 条，支持 20/50/100；resetDeps 变化时回到第一页。 */
+export function usePagedList<T>(items: T[], resetDeps: unknown[], initialSize = 20) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSizeState] = useState(initialSize);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setPage(1);
+  }, resetDeps);
+
+  const pages = Math.max(1, Math.ceil(items.length / pageSize));
+  const current = Math.min(Math.max(1, page), pages);
+
+  useEffect(() => {
+    if (page > pages) setPage(pages);
+  }, [page, pages]);
+
+  const paged = useMemo(() => items.slice((current - 1) * pageSize, current * pageSize), [items, current, pageSize]);
+
+  return {
+    page: current,
+    pageSize,
+    total: items.length,
+    paged,
+    setPage,
+    setPageSize: (n: number) => {
+      setPageSizeState(n);
+      setPage(1);
+    },
+  };
 }
 
 /** 简单的防抖值，用于搜索输入。 */

@@ -93,7 +93,7 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
         } else if (type === "bug") {
           setStatus((defaults?.status as string) ?? "open");
           setProjectId(String(preferredProject ?? ""));
-          setAssigneeId(NONE);
+          setAssigneeId(String(currentUser?.id ?? NONE));
         }
 
         if (isEdit && id) {

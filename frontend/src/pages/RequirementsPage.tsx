@@ -7,7 +7,7 @@ import { errorMessage, useApp } from "../lib/store";
 import { useDebounced, useOpenFromQuery } from "../lib/hooks";
 import { labelOf, parseChecklist, timeAgo } from "../lib/format";
 import type { Requirement } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, PageLoading, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
+import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
 
 export function RequirementsPage() {
   const { version, meta, openForm, openDrawer } = useApp();
@@ -20,12 +20,16 @@ export function RequirementsPage() {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const defaultAssignee = meta?.current_user.id ? String(meta.current_user.id) : "all";
   const [projectId, setProjectId] = useState("all");
   const [status, setStatus] = useState("all");
   const [priority, setPriority] = useState("all");
-  const [assignee, setAssignee] = useState("all");
+  // 默认只展示当前登录成员负责的需求
+  const [assignee, setAssignee] = useState<string>(() => defaultAssignee);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => {
@@ -44,6 +48,8 @@ export function RequirementsPage() {
         priority: priority === "all" ? undefined : priority,
         assignee: assignee === "all" ? undefined : assignee,
         q: debouncedQuery.trim() || undefined,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -54,11 +60,21 @@ export function RequirementsPage() {
       setLoading(false);
       setFetching(false);
     }
-  }, [projectId, status, priority, assignee, debouncedQuery]);
+  }, [projectId, status, priority, assignee, debouncedQuery, page, pageSize]);
 
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  // 筛选条件变化时回到第一页
+  useEffect(() => {
+    setPage(1);
+  }, [projectId, status, priority, assignee, debouncedQuery]);
+
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (page > pages) setPage(pages);
+  }, [page, pages]);
 
   const projectOptions = useMemo(() => [{ value: "all", label: "全部项目" }, ...projects.map((p) => ({ value: String(p.id), label: p.name }))], [projects]);
   const statusOptions = useMemo(() => [{ value: "all", label: "全部状态" }, ...(meta?.enums?.requirement_status ?? []).map((v) => ({ value: v, label: labelOf(meta, "requirement_status", v) }))], [meta]);
@@ -68,13 +84,14 @@ export function RequirementsPage() {
     [meta],
   );
 
-  const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== "all" || query.trim() !== "";
+  const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== defaultAssignee || query.trim() !== "";
   const resetFilters = () => {
     setProjectId("all");
     setStatus("all");
     setPriority("all");
-    setAssignee("all");
+    setAssignee(defaultAssignee);
     setQuery("");
+    setPage(1);
   };
 
   return (
@@ -83,7 +100,7 @@ export function RequirementsPage() {
         <div className="page-header">
           <div className="page-header-main">
             <h1 className="page-title">需求</h1>
-            <p className="page-subtitle">记录想法、澄清范围与验收标准；确认后可交给 AI 拆解为任务。当前 {total} 条结果。</p>
+            <p className="page-subtitle">默认展示当前登录成员负责的需求（可切换负责人查看全部）；记录想法、澄清范围与验收标准，确认后可交给 AI 拆解为任务。当前 {total} 条结果。</p>
           </div>
           <div className="page-actions">
             <Button variant="secondary" size="small" iconLeft={<Sparkles size={14} />} onClick={() => navigate("/ai?prompt=" + encodeURIComponent("帮我澄清一个新需求") + "&auto=1")}>
@@ -214,10 +231,17 @@ export function RequirementsPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="table-foot">
-                  <span>共 {total} 条需求</span>
-                  <span>点击任意一行查看详情、验收标准与关联任务</span>
-                </div>
+                <Pager
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  itemLabel="条需求"
+                  onPageChange={setPage}
+                  onPageSizeChange={(n) => {
+                    setPageSize(n);
+                    setPage(1);
+                  }}
+                />
               </>
             )}
           </div>

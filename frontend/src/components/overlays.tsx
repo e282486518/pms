@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, BookOpen, Bug as BugIcon, CheckCircle2, CornerDownLeft, FileSearch, FolderKanban, FolderPlus, Info, Search, Sparkles, SquareCheckBig, X, XCircle } from "lucide-react";
+import { AlertTriangle, BookOpen, Bug as BugIcon, CheckCircle2, CornerDownLeft, FileSearch, FolderKanban, FolderPlus, Info, Search, Sparkles, SquareCheckBig, Users, X, XCircle } from "lucide-react";
 import { Button, Input } from "@openuidev/react-ui";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
@@ -109,7 +109,7 @@ const TYPE_LABEL: Record<EntityType, string> = { project: "项目", requirement:
 const STATUS_GROUP: Record<EntityType, string> = { project: "project_status", requirement: "requirement_status", task: "task_status", bug: "bug_status" };
 
 export function CommandPalette() {
-  const { commandOpen, setCommandOpen, openForm, openDrawer, meta } = useApp();
+  const { commandOpen, setCommandOpen, openForm, openDrawer, meta, isAdmin } = useApp();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchItem[]>([]);
@@ -166,6 +166,9 @@ export function CommandPalette() {
         { key: "new-task", group: "快速操作", icon: <SquareCheckBig size={14} />, title: "新建任务", subtitle: "拆出可执行、可验收的任务", tone: "tone-blue", hint: "TASK", run: () => { close(); openForm("task"); } },
         { key: "new-bug", group: "快速操作", icon: <BugIcon size={14} />, title: "提交 BUG", subtitle: "记录现象、复现步骤与环境", tone: "tone-red", hint: "BUG", run: () => { close(); openForm("bug"); } },
         { key: "new-project", group: "快速操作", icon: <FolderPlus size={14} />, title: "新建项目", subtitle: "开启一个新的工作空间", tone: "tone-amber", hint: "PRJ", run: () => { close(); openForm("project"); } },
+        ...(isAdmin
+          ? [{ key: "users", group: "管理（仅管理员）", icon: <Users size={14} />, title: "成员管理", subtitle: "添加成员、设置管理员与重置密码", tone: "tone-amber", hint: "Admin", run: () => { close(); navigate("/users"); } }]
+          : []),
         { key: "ai-clarify", group: "AI 助手", icon: <Sparkles size={14} />, title: "帮我澄清一个新需求", subtitle: "从一个模糊想法开始，5 个问题变成可执行需求", tone: "tone-ink", hint: "小舟", run: () => { close(); navigate("/ai?prompt=" + encodeURIComponent("帮我澄清一个新需求") + "&auto=1"); } },
         { key: "ai-auto", group: "AI 助手", icon: <Sparkles size={14} />, title: "读取并自动完成 AI 任务", subtitle: "认领 AI 助手待办并写入完成说明", tone: "tone-ink", hint: "小舟", run: () => { close(); navigate("/ai?prompt=" + encodeURIComponent("读取分配给 AI 的任务并自动完成") + "&auto=1"); } },
       ];
@@ -203,7 +206,7 @@ export function CommandPalette() {
       },
     });
     return list;
-  }, [query, results, navigate, openForm, openDrawer, setCommandOpen, meta]);
+  }, [query, results, navigate, openForm, openDrawer, setCommandOpen, meta, isAdmin]);
 
   useEffect(() => {
     if (active >= items.length) setActive(0);

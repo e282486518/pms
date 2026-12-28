@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
+from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
@@ -14,13 +15,24 @@ from ..services.ai_tools import TOOL_LABELS, TOOLS
 
 router = APIRouter(prefix="/api/agent", tags=["Agent API（外部 AI 接入）"])
 
+agent_api_key_scheme = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,
+    scheme_name="AgentApiKey",
+    description="在站点「AI 助手 → API 接入」生成的 Agent 令牌（qzp_ 开头），只显示一次。",
+)
 
-def require_agent_token(request: Request, db: Session = Depends(get_db)) -> models.APIToken:
-    raw = (request.headers.get("x-api-key") or "").strip()
+
+def require_agent_token(
+    request: Request,
+    api_key: str | None = Depends(agent_api_key_scheme),
+    db: Session = Depends(get_db),
+) -> models.APIToken:
+    raw = (api_key or request.headers.get("x-api-key") or "").strip()
     if not raw:
-        auth = request.headers.get("authorization") or ""
-        if auth.lower().startswith("bearer "):
-            raw = auth[7:].strip()
+        authorization = request.headers.get("authorization") or ""
+        if authorization.lower().startswith("bearer "):
+            raw = authorization[7:].strip()
     token = ops.verify_api_token(db, raw)
     if token is None:
         raise HTTPException(
@@ -81,7 +93,7 @@ X-API-Key: <你的令牌>
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| assignee | `ai` | `ai`=AI 助手，`me`=当前用户，`any`=不限，也可传成员姓名或 ID |
+| assignee | `ai` | `ai`=AI 助手，`me`=令牌创建者，`any`=不限，也可传成员姓名、手机号或 ID |
 | status | `todo` | `todo` / `doing` / `done` / `active`（待处理+进行中）/ `all` |
 | project_id | 空 | 限定某个项目 |
 | limit | 20 | 最多返回 50 条 |
@@ -154,8 +166,10 @@ Base URL: {base_url}
 
 ## 5. 站点 REST API
 
-除 Agent API 外，站点还开放完整的 REST API（OpenAPI 可在 `/docs` 交互）：
+除 Agent API 外，站点还开放完整的 REST API（OpenAPI 可在 `/docs` 交互）。站点 REST API 需要成员登录：先调用 `POST /api/auth/login`（请求体 `{{"phone": "13800000001", "password": "..."}}`），再在请求头携带 `Authorization: Bearer <登录 token>`。Agent API（`/api/agent/*`）则使用上面的 `X-API-Key`，两者互不混用。管理员专属接口：`/api/users*` 与 `/api/ai/settings*`。
 
+- 登录与账号：`POST /api/auth/login`、`POST /api/auth/logout`、`GET/PATCH /api/auth/me`
+- 成员管理（仅管理员）：`GET/POST /api/users`、`PATCH/DELETE /api/users/{{id}}`（分页 `limit=20/50/100`、`offset`）
 - 项目：`GET/POST /api/projects`，`GET/PATCH/DELETE /api/projects/{{id}}`
 - 需求：`GET/POST /api/requirements`，`GET/PATCH/DELETE /api/requirements/{{id}}`
 - 任务：`GET/POST /api/tasks`，`GET/PATCH/DELETE /api/tasks/{{id}}`
@@ -226,6 +240,10 @@ def agent_tasks(
     assignee_id: int | None
     if assignee_cleaned in {"any", "all", "全部", "*", ""}:
         assignee_id = None
+    elif assignee_cleaned in {"me", "我", "current"}:
+        # 对 Agent 令牌而言，me 指令牌的创建者（若创建者已被删除则回退到首位管理员）
+        creator = db.get(models.User, _token.created_by_id) if getattr(_token, "created_by_id", None) else None
+        assignee_id = creator.id if creator is not None and not creator.is_ai else ops.get_current_user(db).id
     else:
         user = ops.resolve_user(db, assignee)
         assignee_id = user.id if user else None

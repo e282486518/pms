@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
-import type { AIStatus, EntityType, Meta } from "./types";
+import { api, ApiError, setAuthToken, setUnauthorizedHandler } from "./api";
+import type { AIStatus, EntityType, Meta, User } from "./types";
+
+const TOKEN_KEY = "pms_token";
 
 export interface FormState {
   type: EntityType;
@@ -30,6 +32,18 @@ export interface ConfirmOptions {
 }
 
 interface AppContextValue {
+  // 登录状态
+  token: string | null;
+  me: User | null;
+  isAdmin: boolean;
+  authChecked: boolean;
+  authError: string | null;
+  login: (phone: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  updateProfile: (data: { name?: string; phone?: string; password?: string }) => Promise<User>;
+  refreshMe: () => Promise<User | null>;
+  refreshAuth: () => void;
+
   meta: Meta | null;
   metaError: string | null;
   aiStatus: AIStatus | null;
@@ -56,6 +70,18 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [me, setMe] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNonce, setAuthNonce] = useState(0);
+
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
@@ -67,28 +93,142 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [commandOpen, setCommandOpen] = useState(false);
   const toastSeq = useRef(0);
 
+  const clearAuth = useCallback(() => {
+    try {
+      window.localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* ignore */
+    }
+    setAuthToken(null);
+    setToken(null);
+    setMe(null);
+    setMeta(null);
+    setAiStatus(null);
+    setMetaError(null);
+    setAuthError(null);
+    setDrawer(null);
+    setForm(null);
+    setConfirmState(null);
+    setCommandOpen(false);
+    setAuthChecked(true);
+  }, []);
+
+  // 任意接口返回 401 时自动退出登录
+  useEffect(() => {
+    setUnauthorizedHandler(() => clearAuth());
+    return () => setUnauthorizedHandler(null);
+  }, [clearAuth]);
+
+  // 根据 token 初始化：/auth/me + /meta + /ai/status
+  useEffect(() => {
+    let cancelled = false;
+    setAuthToken(token);
+    if (!token) {
+      setMe(null);
+      setMeta(null);
+      setAiStatus(null);
+      setAuthError(null);
+      setAuthChecked(true);
+      return;
+    }
+    setAuthChecked(false);
+    setAuthError(null);
+    (async () => {
+      try {
+        const [user, metaData, status] = await Promise.all([api.auth.me(), api.meta(), api.ai.status()]);
+        if (cancelled) return;
+        setMe(user);
+        setMeta(metaData);
+        setAiStatus(status);
+        setMetaError(null);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearAuth();
+          return;
+        }
+        setAuthError(errorMessage(err));
+      } finally {
+        if (!cancelled) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, authNonce, clearAuth]);
+
+  const login = useCallback(async (phone: string, password: string) => {
+    const res = await api.auth.login(phone.trim(), password);
+    try {
+      window.localStorage.setItem(TOKEN_KEY, res.token);
+    } catch {
+      /* ignore */
+    }
+    setAuthToken(res.token);
+    setMe(res.user);
+    setAuthError(null);
+    setAuthChecked(false);
+    setToken(res.token);
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await api.auth.logout();
+    } catch {
+      /* 即使请求失败也清理本地登录态 */
+    }
+    clearAuth();
+  }, [clearAuth]);
+
+  const updateProfile = useCallback(async (data: { name?: string; phone?: string; password?: string }) => {
+    const updated = await api.auth.updateMe(data);
+    setMe(updated);
+    setMeta((prev) =>
+      prev
+        ? { ...prev, current_user: updated, users: prev.users.map((u) => (u.id === updated.id ? updated : u)) }
+        : prev,
+    );
+    return updated;
+  }, []);
+
+  const refreshMe = useCallback(async () => {
+    try {
+      const updated = await api.auth.me();
+      setMe(updated);
+      setMeta((prev) =>
+        prev ? { ...prev, current_user: updated, users: prev.users.map((u) => (u.id === updated.id ? updated : u)) } : prev,
+      );
+      return updated;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshAuth = useCallback(() => {
+    setAuthNonce((n) => n + 1);
+  }, []);
+
   const refreshMeta = useCallback(async () => {
+    if (!token) return;
     try {
       const data = await api.meta();
       setMeta(data);
       setMetaError(null);
     } catch (err) {
-      setMetaError(err instanceof Error ? err.message : "加载站点信息失败");
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setMetaError(errorMessage(err));
+      }
     }
-  }, []);
+  }, [token]);
 
   const refreshAiStatus = useCallback(async () => {
+    if (!token) return;
     try {
       setAiStatus(await api.ai.status());
     } catch {
       /* 忽略状态栏错误 */
     }
-  }, []);
-
-  useEffect(() => {
-    void refreshMeta();
-    void refreshAiStatus();
-  }, [refreshMeta, refreshAiStatus]);
+  }, [token]);
 
   useEffect(() => {
     document.title = meta?.app_name ? `${meta.app_name} · 项目管理` : "轻舟 PMS · 项目管理";
@@ -118,8 +258,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const askConfirm = useCallback((options: ConfirmOptions) => setConfirmState(options), []);
   const closeConfirm = useCallback(() => setConfirmState(null), []);
 
+  const isAdmin = Boolean(me?.is_admin);
+
   const value = useMemo<AppContextValue>(
     () => ({
+      token,
+      me,
+      isAdmin,
+      authChecked,
+      authError,
+      login,
+      logout,
+      updateProfile,
+      refreshMe,
+      refreshAuth,
       meta,
       metaError,
       aiStatus,
@@ -142,7 +294,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
       commandOpen,
       setCommandOpen,
     }),
-    [meta, metaError, aiStatus, version, invalidate, refreshMeta, refreshAiStatus, toasts, toast, dismissToast, drawer, openDrawer, closeDrawer, form, openForm, closeForm, confirmState, askConfirm, closeConfirm, commandOpen],
+    [
+      token,
+      me,
+      isAdmin,
+      authChecked,
+      authError,
+      login,
+      logout,
+      updateProfile,
+      refreshMe,
+      refreshAuth,
+      meta,
+      metaError,
+      aiStatus,
+      version,
+      invalidate,
+      refreshMeta,
+      refreshAiStatus,
+      toasts,
+      toast,
+      dismissToast,
+      drawer,
+      openDrawer,
+      closeDrawer,
+      form,
+      openForm,
+      closeForm,
+      confirmState,
+      askConfirm,
+      closeConfirm,
+      commandOpen,
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

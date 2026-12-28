@@ -51,6 +51,17 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
+    from sqlalchemy import inspect
+
     from . import models  # noqa: F401  确保模型已注册
 
     Base.metadata.create_all(bind=engine)
+    # 旧版演示库（email / is_current 结构）无法直接升级，给出明确指引
+    insp = inspect(engine)
+    if insp.has_table("users"):
+        cols = {c["name"] for c in insp.get_columns("users")}
+        if "phone" not in cols or "is_admin" not in cols:
+            raise RuntimeError(
+                "检测到旧版数据库结构（缺少手机号/密码/管理员字段）。"
+                "本次升级调整为手机号+密码登录，请先重置数据库：cd backend && python -m app.seed --reset"
+            )

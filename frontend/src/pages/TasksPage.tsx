@@ -7,7 +7,7 @@ import { errorMessage, useApp } from "../lib/store";
 import { useDebounced, useOpenFromQuery } from "../lib/hooks";
 import { dueInfo, fmtDate, labelOf, timeAgo } from "../lib/format";
 import type { Task } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, PageLoading, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
+import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
 import { TaskCard } from "../components/TaskCard";
 
 type BoardStatus = "todo" | "doing" | "done";
@@ -33,12 +33,16 @@ export function TasksPage() {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const defaultAssignee = meta?.current_user.id ? String(meta.current_user.id) : "all";
   const [projectId, setProjectId] = useState("all");
   const [status, setStatus] = useState("all");
   const [priority, setPriority] = useState("all");
-  const [assignee, setAssignee] = useState("all");
+  // 默认只展示当前登录成员负责的任务
+  const [assignee, setAssignee] = useState<string>(() => defaultAssignee);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => {
@@ -57,12 +61,14 @@ export function TasksPage() {
     try {
       const res = await api.tasks.list({
         project_id: projectId === "all" ? undefined : Number(projectId),
-        status: view === "list" && status !== "all" ? status : undefined,
+        // 看板视图不展示已取消任务，使用 active 过滤，保证分页总数与卡片一致
+        status: view === "board" ? "active" : status === "all" ? undefined : status,
         priority: priority === "all" ? undefined : priority,
         assignee: assignee === "all" ? undefined : assignee,
         q: debouncedQuery.trim() || undefined,
         order_by: view === "list" ? "updated" : "due",
-        limit: 200,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -73,11 +79,20 @@ export function TasksPage() {
       setLoading(false);
       setFetching(false);
     }
-  }, [projectId, status, priority, assignee, debouncedQuery, view]);
+  }, [projectId, status, priority, assignee, debouncedQuery, view, page, pageSize]);
 
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [projectId, status, priority, assignee, debouncedQuery, view]);
+
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (page > pages) setPage(pages);
+  }, [page, pages]);
 
   const [dragTaskId, setDragTaskId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<BoardStatus | null>(null);
@@ -114,13 +129,14 @@ export function TasksPage() {
     [meta],
   );
 
-  const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== "all" || query.trim() !== "";
+  const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== defaultAssignee || query.trim() !== "";
   const resetFilters = () => {
     setProjectId("all");
     setStatus("all");
     setPriority("all");
-    setAssignee("all");
+    setAssignee(defaultAssignee);
     setQuery("");
+    setPage(1);
   };
   const newTaskDefaults = () => (projectId !== "all" ? { project_id: Number(projectId) } : undefined);
   const aiAuto = () => navigate("/ai?prompt=" + encodeURIComponent("读取分配给 AI 的任务并自动完成") + "&auto=1");
@@ -131,7 +147,7 @@ export function TasksPage() {
         <div className="page-header">
           <div className="page-header-main">
             <h1 className="page-title">任务</h1>
-            <p className="page-subtitle">拆解为可执行、可验收的任务；指派给「AI 助手」后，可在对话框里让 AI 读取并自动完成。</p>
+            <p className="page-subtitle">默认展示当前登录成员负责的任务（可切换负责人查看全部）；指派给「AI 助手」后，可在对话框里让 AI 读取并自动完成。</p>
           </div>
           <div className="page-actions">
             <Button variant="secondary" size="small" iconLeft={<Sparkles size={14} />} onClick={aiAuto}>
@@ -240,11 +256,18 @@ export function TasksPage() {
                 </div>
               ))}
             </div>
-            <div className="table-foot" style={{ borderTop: "1px solid var(--line-soft)", marginTop: 8 }}>
-              <span>
-                共 {boardTasks.length} 个任务{total !== items.length ? `（已加载 ${items.length} 个）` : ""}
-              </span>
-              <span>拖拽卡片可快速变更状态；点击卡片查看描述、完成标准与评论</span>
+            <div style={{ borderTop: "1px solid var(--line-soft)", marginTop: 8 }}>
+              <Pager
+                page={page}
+                pageSize={pageSize}
+                total={total}
+                itemLabel="个任务"
+                onPageChange={setPage}
+                onPageSizeChange={(n) => {
+                  setPageSize(n);
+                  setPage(1);
+                }}
+              />
             </div>
           </div>
         ) : (
@@ -338,10 +361,17 @@ export function TasksPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="table-foot">
-                  <span>共 {total} 个任务</span>
-                  <span>点击任意一行查看任务详情、完成标准与完成说明</span>
-                </div>
+                <Pager
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  itemLabel="个任务"
+                  onPageChange={setPage}
+                  onPageSizeChange={(n) => {
+                    setPageSize(n);
+                    setPage(1);
+                  }}
+                />
               </>
             )}
           </div>

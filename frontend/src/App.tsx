@@ -1,9 +1,11 @@
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { BrowserRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { ArrowLeft, ShieldAlert } from "lucide-react";
 import { Button } from "@openuidev/react-ui";
 import { AppProvider, useApp } from "./lib/store";
+import { BrandMark } from "./components/Brand";
 import { Layout } from "./components/Layout";
 import { AppOverlays } from "./components/overlays";
+import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectDetailPage } from "./pages/ProjectDetailPage";
@@ -11,38 +13,65 @@ import { RequirementsPage } from "./pages/RequirementsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { BugsPage } from "./pages/BugsPage";
 import { AIPage } from "./pages/AIPage";
+import { UsersPage } from "./pages/UsersPage";
 
-function BootScreen() {
+function BootMark() {
+  return (
+    <div style={{ width: 44, height: 44, borderRadius: 13, background: "linear-gradient(150deg, #2e6f5b, #1e5b4a)", display: "grid", placeItems: "center", boxShadow: "0 10px 26px rgba(25,47,37,.22)" }}>
+      <BrandMark size={25} />
+    </div>
+  );
+}
+
+function BootScreen({ text = "正在加载轻舟 PMS…" }: { text?: string }) {
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, background: "var(--bg)" }}>
-      <div style={{ width: 44, height: 44, borderRadius: 13, background: "linear-gradient(150deg, #2e6f5b, #1e5b4a)", display: "grid", placeItems: "center", boxShadow: "0 10px 26px rgba(25,47,37,.22)" }}>
-        <svg width="25" height="25" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <path d="M13 39.5c7.5-1.2 13.8-4.2 19-9 5.2-4.8 9-11 11.5-18.5 1.3 8.6.3 15.7-3 21.5 4.2 1.2 7.5 3.3 10 6.3-8.7-.6-15.9.3-21.6 2.7-3.5-1.4-8.1-2.4-13.9-3z" fill="#F5F2E9" />
-          <path d="M22 48.5c7-.5 12.8-1.8 17.5-4" stroke="#E8A86B" strokeWidth="3.4" strokeLinecap="round" />
-        </svg>
-      </div>
+      <BootMark />
       <div style={{ fontSize: 13, color: "var(--muted)", display: "flex", alignItems: "center", gap: 8 }}>
-        <span className="spinner-dot" /> 正在加载轻舟 PMS…
+        <span className="spinner-dot" /> {text}
       </div>
     </div>
   );
 }
 
-function Shell() {
-  const { meta, metaError, refreshMeta } = useApp();
-  if (metaError && !meta) {
-    return (
-      <div style={{ height: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, background: "var(--bg)", padding: 24 }}>
-        <div style={{ fontSize: 16, fontWeight: 700 }}>无法加载站点信息</div>
-        <div style={{ fontSize: 12.5, color: "var(--muted)", textAlign: "center", maxWidth: 420, lineHeight: 1.6 }}>{metaError}</div>
-        <Button variant="primary" size="small" onClick={() => void refreshMeta()}>
+function LoadError({ title, message, onRetry, onRelogin }: { title: string; message: string; onRetry: () => void; onRelogin?: () => void }) {
+  return (
+    <div style={{ height: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, background: "var(--bg)", padding: 24 }}>
+      <div style={{ width: 42, height: 42, borderRadius: 12, display: "grid", placeItems: "center", background: "var(--red-soft)", color: "var(--red)" }}>
+        <ShieldAlert size={20} />
+      </div>
+      <div style={{ fontSize: 16, fontWeight: 700 }}>{title}</div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)", textAlign: "center", maxWidth: 420, lineHeight: 1.6 }}>{message}</div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <Button variant="primary" size="small" onClick={onRetry}>
           重试
         </Button>
+        {onRelogin && (
+          <Button variant="secondary" size="small" onClick={onRelogin}>
+            重新登录
+          </Button>
+        )}
       </div>
-    );
+    </div>
+  );
+}
+
+/** 登录守卫：未登录显示登录页；已登录但资料/元数据未就绪时显示加载或错误。 */
+function AuthGate() {
+  const { token, me, authChecked, authError, refreshAuth, logout, meta, metaError, refreshMeta } = useApp();
+
+  if (!authChecked) return <BootScreen text="正在验证登录状态…" />;
+  if (!token || (!me && !authError)) return <LoginPage />;
+  if (!me) {
+    return <LoadError title="登录状态校验失败" message={authError ?? "无法验证登录状态，请检查后端服务是否可用。"} onRetry={refreshAuth} onRelogin={() => void logout()} />;
   }
-  if (!meta) return <BootScreen />;
-  return <Layout />;
+  if (!meta) {
+    if (metaError) {
+      return <LoadError title="无法加载站点信息" message={metaError} onRetry={() => void refreshMeta()} />;
+    }
+    return <BootScreen />;
+  }
+  return <Outlet />;
 }
 
 function NotFoundPage() {
@@ -68,16 +97,18 @@ export default function App() {
     <AppProvider>
       <BrowserRouter>
         <Routes>
-          <Route element={<Shell />}>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/projects" element={<ProjectsPage />} />
-            <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
-            <Route path="/requirements" element={<RequirementsPage />} />
-            <Route path="/tasks" element={<TasksPage />} />
-            <Route path="/bugs" element={<BugsPage />} />
-            <Route path="/ai" element={<AIPage />} />
-            <Route path="/404" element={<NotFoundPage />} />
-            <Route path="*" element={<NotFoundPage />} />
+          <Route element={<AuthGate />}>
+            <Route element={<Layout />}>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/projects" element={<ProjectsPage />} />
+              <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+              <Route path="/requirements" element={<RequirementsPage />} />
+              <Route path="/tasks" element={<TasksPage />} />
+              <Route path="/bugs" element={<BugsPage />} />
+              <Route path="/ai" element={<AIPage />} />
+              <Route path="/users" element={<UsersPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
           </Route>
         </Routes>
         <AppOverlays />

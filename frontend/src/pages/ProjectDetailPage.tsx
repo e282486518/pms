@@ -22,9 +22,10 @@ import {
 import { Button } from "@openuidev/react-ui";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
+import { usePagedList } from "../lib/hooks";
 import { dueInfo, fmtDate, fmtDateTime, fmtRange, labelOf, parseChecklist, priorityColor, timeAgo } from "../lib/format";
 import type { Activity, Bug, Project, Requirement, Task } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, PageLoading, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
+import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
 
 type TabKey = "overview" | "requirements" | "tasks" | "bugs" | "activities";
 
@@ -87,6 +88,11 @@ export function ProjectDetailPage() {
     for (const r of reqs) counts[r.status] = (counts[r.status] ?? 0) + 1;
     return counts;
   }, [reqs]);
+
+  // 项目详情内的三个列表同样默认每页 20 条，支持 20/50/100 切换（客户端分页）
+  const reqPaging = usePagedList(reqs, [pid, tab]);
+  const taskPaging = usePagedList(tasks, [pid, tab]);
+  const bugPaging = usePagedList(bugs, [pid, tab]);
 
   if (loading && !project) {
     return (
@@ -479,6 +485,7 @@ export function ProjectDetailPage() {
                     }
                   />
                 ) : (
+                  <>
                   <div className="table-scroll">
                     <table className="data-table">
                       <thead>
@@ -493,7 +500,7 @@ export function ProjectDetailPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {reqs.map((r) => (
+                        {reqPaging.paged.map((r) => (
                           <tr key={r.id} onClick={() => openDrawer("requirement", r.id)}>
                             <td>
                               <span className="code">REQ-{r.id}</span>
@@ -544,6 +551,8 @@ export function ProjectDetailPage() {
                       </tbody>
                     </table>
                   </div>
+                  <Pager page={reqPaging.page} pageSize={reqPaging.pageSize} total={reqPaging.total} itemLabel="条需求" onPageChange={reqPaging.setPage} onPageSizeChange={reqPaging.setPageSize} />
+                  </>
                 )}
               </div>
             </>
@@ -576,6 +585,7 @@ export function ProjectDetailPage() {
                     }
                   />
                 ) : (
+                  <>
                   <div className="table-scroll">
                     <table className="data-table">
                       <thead>
@@ -590,7 +600,7 @@ export function ProjectDetailPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {tasks.map((t) => {
+                        {taskPaging.paged.map((t) => {
                           const d = dueInfo(t.due_date);
                           const doneTask = t.status === "done" || t.status === "cancelled";
                           return (
@@ -638,6 +648,8 @@ export function ProjectDetailPage() {
                       </tbody>
                     </table>
                   </div>
+                  <Pager page={taskPaging.page} pageSize={taskPaging.pageSize} total={taskPaging.total} itemLabel="个任务" onPageChange={taskPaging.setPage} onPageSizeChange={taskPaging.setPageSize} />
+                  </>
                 )}
               </div>
             </>
@@ -665,6 +677,7 @@ export function ProjectDetailPage() {
                     description="当前项目还没有登记缺陷，保持得不错。"
                   />
                 ) : (
+                  <>
                   <div className="table-scroll">
                     <table className="data-table">
                       <thead>
@@ -679,7 +692,7 @@ export function ProjectDetailPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {bugs.map((b) => (
+                        {bugPaging.paged.map((b) => (
                           <tr key={b.id} onClick={() => openDrawer("bug", b.id)}>
                             <td>
                               <span className="code">BUG-{b.id}</span>
@@ -721,6 +734,8 @@ export function ProjectDetailPage() {
                       </tbody>
                     </table>
                   </div>
+                  <Pager page={bugPaging.page} pageSize={bugPaging.pageSize} total={bugPaging.total} itemLabel="个 BUG" onPageChange={bugPaging.setPage} onPageSizeChange={bugPaging.setPageSize} />
+                  </>
                 )}
               </div>
             </>

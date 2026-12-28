@@ -2,7 +2,7 @@
 
 > 参考禅道、为小团队做减法的项目管理系统：只保留 **个人看板 · 项目 · 需求 · 任务 · BUG · AI** 六个模块，并把「AI 能直接读写数据、自动完成任务」作为一等公民。
 
-前后端分离但单进程交付：后端 **FastAPI + SQLAlchemy 2 + SQLite（可切换 MySQL）**，前端 **React 19 + TypeScript + Vite + OpenUI**。界面紧凑、信息密度高，AI 助手既支持 DeepSeek / OpenAI 兼容模型，也内置了**无需 API Key 即可完整演示的本地模式**。
+前后端分离但单进程交付：后端 **FastAPI + SQLAlchemy 2 + SQLite（可切换 MySQL）**，前端 **React 19 + TypeScript + Vite + OpenUI**。支持 **多成员手机号 + 密码登录**、管理员 / 普通成员两级权限、列表分页（默认每页 20 条，可选 20/50/100）、需求 / 任务 / BUG 默认只看当前登录负责人；模型配置由管理员统一维护，保存后所有成员共用同一个模型。AI 助手既支持 DeepSeek / OpenAI 兼容模型，也内置了**无需 API Key 即可完整演示的本地模式**。
 
 ![个人看板](docs/screenshots/dashboard.png)
 
@@ -24,23 +24,40 @@
 
 | 模块 | 能力 |
 | --- | --- |
-| **个人看板** | 今日问候与工作摘要、四个核心指标（待处理 / 进行中 / 今日到期 / 相关未关闭 BUG）、我的任务三列看板（支持拖拽改状态）、每日简报、我的 BUG、最近动态、项目进展 |
+| **登录与账号** | 手机号 + 密码登录、退出登录、修改个人资料（姓名 / 手机号 / 密码）；**不开放自助注册**；登录态使用随机 Bearer Token（服务端保存哈希，30 天有效），多成员可同时登录 |
+| **成员与权限** | 管理员在「成员管理」中维护账号：添加成员、编辑资料、设置管理员 / 普通成员、重置密码、删除成员；两级权限——管理员可使用全部操作，普通成员看不到成员管理与模型配置；界面入口与后端接口双重校验 |
+| **个人看板** | 今日问候与工作摘要、四个核心指标（待处理 / 进行中 / 今日到期 / 相关未关闭 BUG）、我的任务三列看板（支持拖拽改状态）、每日简报、我的 BUG、最近动态、项目进展（全部按当前登录成员计算） |
 | **项目** | 项目卡片与状态筛选、搜索、进度与「需求 / 任务 / BUG」统计；项目详情含概览 / 需求 / 任务 / BUG / 动态五个标签页、状态分布图、编辑与删除 |
-| **需求** | 需求列表（项目 / 状态 / 优先级 / 负责人筛选 + 搜索）、新建 / 编辑 / 删除、Markdown 描述、验收标准清单、关联任务进度、评论；一键触发 **AI 澄清** 与 **拆解为任务** |
-| **任务** | 任务看板（拖拽改状态）与列表双视图、多条件筛选、任务详情抽屉（描述、完成标准、完成说明、工时、标签、评论）、快捷状态流转、**让 AI 完成** |
-| **BUG** | 严重程度 / 状态 / 优先级 / 负责人筛选与搜索、提交与编辑、复现步骤、环境、解决方案、评论、确认 → 解决 → 关闭 → 重新激活 |
-| **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；会话历史持久化；工具调用时间线可视化 |
-| **AI 设置** | 页面内配置 DeepSeek / OpenAI / 通义千问 / 自定义 OpenAI 兼容服务，测试连接、清除 Key；Key 仅保存在服务端且永不回显明文 |
+| **需求** | 默认只看**当前登录成员负责**的需求（可切换负责人查看全部）、列表分页（20 / 50 / 100）；项目 / 状态 / 优先级 / 负责人筛选 + 搜索、新建 / 编辑 / 删除、Markdown 描述、验收标准清单、关联任务进度、评论；一键触发 **AI 澄清** 与 **拆解为任务** |
+| **任务** | 默认只看当前登录成员负责的任务；看板（拖拽改状态）与列表双视图、每页 20 条分页（20 / 50 / 100）、多条件筛选、任务详情抽屉（描述、完成标准、完成说明、工时、标签、评论）、快捷状态流转、**让 AI 完成** |
+| **BUG** | 默认只看当前登录成员负责的 BUG；严重程度 / 状态 / 优先级 / 负责人筛选与搜索、每页 20 条分页、提交与编辑、复现步骤、环境、解决方案、评论、确认 → 解决 → 关闭 → 重新激活 |
+| **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；**会话按成员隔离**；工具调用时间线可视化 |
+| **模型配置（仅管理员）** | 管理员在「AI 助手 → 模型设置」配置 DeepSeek / OpenAI / 通义千问 / 自定义 OpenAI 兼容服务，测试连接、清除 Key；**全局生效，所有成员默认共用该模型**；Key 仅保存在服务端且永不回显明文；普通成员只看到当前模型名称 |
 | **API 接入** | 为外部 AI 编程助手生成 API 令牌，提供「读取任务 → 认领 → 提交完成说明」的 Agent API、接入指南、能力清单与可复制的提示词 / curl 示例 |
 | **全局体验** | `Ctrl/⌘ + K` 全局搜索与「问小舟」、顶栏快速新建、Toast 提示、确认弹窗、响应式布局（1180px 以下侧栏收起为图标栏） |
 
 ## 界面预览
 
-| 任务看板 | AI 工具调用时间线 |
+| 登录（手机号 + 密码，不开放注册） | 成员管理（仅管理员） |
+| --- | --- |
+| ![登录](docs/screenshots/login.png) | ![成员管理](docs/screenshots/users.png) |
+
+| 任务看板（默认只看我负责的，分页 20/50/100） | AI 工具调用时间线 |
 | --- | --- |
 | ![任务看板](docs/screenshots/tasks.png) | ![AI 工具调用](docs/screenshots/ai-auto.png) |
 
-> 截图使用项目内置演示数据（5 位成员，其中 1 位为 AI 助手「AI 助手」；5 个项目、14 条需求、37 个任务、10 个 BUG）。
+> 截图使用项目内置演示数据（4 位可登录成员 + 1 位 AI 执行成员；5 个项目、14 条需求、37 个任务、10 个 BUG）。
+
+### 演示账号
+
+| 角色 | 姓名 | 手机号 | 密码 | 说明 |
+| --- | --- | --- | --- | --- |
+| **管理员** | 林墨 | `13800000001` | `123456` | 全部功能 + 成员管理 + 模型配置 |
+| 普通成员 | 苏辰 | `13800000002` | `123456` | 除成员管理与模型配置外的全部功能 |
+| 普通成员 | 陈屿 | `13800000003` | `123456` | 后端工程师 |
+| 普通成员 | 唐可 | `13800000004` | `123456` | 测试与体验 |
+
+> 密码按需求约定以明文保存在内部数据库（`users.password`），小团队不做加密；接口响应永不返回密码字段。登录页提供演示账号一键填入，管理员登录后可在「成员管理」中修改资料、密码与权限。
 
 ## 快速开始
 
@@ -62,7 +79,7 @@ cd backend
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-打开 <http://127.0.0.1:8000> 即可使用。FastAPI 文档在 <http://127.0.0.1:8000/docs>。
+打开 <http://127.0.0.1:8000> 会进入登录页：使用管理员 `13800000001 / 123456`（林墨）或普通成员 `13800000002 / 123456`（苏辰）登录。FastAPI 文档在 <http://127.0.0.1:8000/docs>（右上角 Authorize 可填入登录返回的 Token 直接调试）。
 
 也可以直接使用启动脚本：
 
@@ -93,6 +110,8 @@ cd backend
 python -m app.seed --reset
 ```
 
+> **从旧版升级**：本次用户系统升级把 `users` 表从 `email / is_current` 改为 `phone / password / is_admin`，并新增 `user_sessions` 表与 `ai_sessions.user_id`。旧版 `backend/data/pms.db` 不能直接复用，启动时会给出明确提示；执行上面的 `--reset` 重建演示库即可（会清空旧数据）。`migrate_to_mysql.py` 已同步支持新表结构。
+
 ### 环境变量
 
 复制 `backend/.env.example` 为 `backend/.env` 按需修改；不配置也能直接运行。
@@ -100,7 +119,7 @@ python -m app.seed --reset
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///backend/data/pms.db` | 数据库连接；MySQL 示例见下文 |
-| `LLM_API_KEY` | 空 | 模型 Key；留空则使用本地模式（也可在页面「模型设置」中保存） |
+| `LLM_API_KEY` | 空 | 模型 Key（全局生效）；留空则使用本地模式（也可由管理员在页面「模型设置」中保存） |
 | `LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容接口地址 |
 | `LLM_MODEL` | `deepseek-chat` | 模型名称 |
 | `APP_TZ` | `Asia/Shanghai` | 业务时区，用于「今天 / 逾期」等日期计算 |
@@ -108,13 +127,15 @@ python -m app.seed --reset
 
 ## 5 分钟体验路径
 
-1. **个人看板**：查看今日简报与四个指标；把「待处理」里的任务拖到「进行中」，列计数、指标与动态同步更新。点击任意卡片打开任务详情。
-2. **全局搜索**：按 `Ctrl + K`，输入「看板」，在需求、任务之间跳转；输入任意一句话可直接交给小舟。
-3. **新建与评论**：顶栏「新建」→ 新建需求 / 任务 / BUG / 项目；在详情抽屉里评论，动态会出现在个人看板与项目详情中。
-4. **AI 需求澄清**：进入「AI 助手」，点击「澄清一个需求」，连续回答 5 个问题，得到结构化需求与验收标准；回复「生成任务」一次性生成并关联任务。
-5. **AI 自动完成任务**：新开对话，点击「读取并自动完成任务」。小舟会读取 AI 助手的待办任务、逐条认领、按完成标准产出内容，并把完成说明、工时、评论与动态写入任务。
-6. **API 接入**：进入「AI 助手 → API 接入」，生成令牌，复制提示词给外部 AI 编程助手（或使用页面里的 curl 示例），在终端里完成「读取 → 认领 → 完成」。
-7. **项目详情**：进入「轻舟 PMS 2.0」，切换需求 / 任务 / BUG / 动态标签页，点击「AI 总结进展」让小舟汇总当前项目。
+1. **登录与个人看板**：用管理员 `13800000001 / 123456` 登录成功后进入个人看板（可按演示账号一键填入）。查看今日简报与四个指标；把「待处理」里的任务拖到「进行中」，列计数、指标与动态同步更新。
+2. **默认负责人 + 分页**：打开「需求 / 任务 / BUG」页面，负责人筛选默认就是当前登录成员（林墨）；切换为「全部负责人」可查看全部。任务页底部（看板与列表视图一致）默认每页 20 条，可切换 20 / 50 / 100，并可用页码或上一页 / 下一页翻页；切回「林墨」后任务为 13 条、每页 20 条时显示第 1 / 1 页。
+3. **管理员成员管理**：侧栏「管理 → 成员管理」→「添加成员」，创建新成员（普通成员或管理员）；编辑成员可修改资料、权限或重置密码。成员管理仅管理员可见，普通成员直接访问 `/users` 会看到「仅管理员可访问」。
+4. **普通成员视角**：退出登录后使用新成员或苏辰（`13800000002 / 123456`）登录：侧栏看不到「成员管理」，AI 助手中看不到「模型设置」，模型状态只显示当前全局模型且不可修改；需求 / 任务 / BUG 默认只展示自己负责的条目。
+5. **个人资料与退出**：点击侧栏底部自己的头像，打开「个人资料」可修改姓名、手机号、密码；「退出登录」会立即使当前 Token 失效。
+6. **AI 需求澄清**：进入「AI 助手」，点击「澄清一个需求」，连续回答 5 个问题，得到结构化需求与验收标准；回复「生成任务」一次性生成并关联任务。会话历史按成员隔离，其他成员（包括管理员）看不到你的会话。
+7. **AI 自动完成任务**：新开对话，点击「读取并自动完成任务」。小舟以当前登录成员身份读取 AI 助手的待办任务、逐条认领、按完成标准产出内容，并把完成说明、工时、评论与动态写入任务。
+8. **模型统一配置**：管理员进入「AI 助手 → 模型设置」保存 DeepSeek / OpenAI 兼容 Key 后，所有成员立即共用该模型（普通成员只能看到模型名，不能读取或修改配置）；清除 Key 后全体回退本地模式。
+9. **API 接入**：进入「AI 助手 → API 接入」，生成令牌，复制提示词给外部 AI 编程助手（或使用页面里的 curl 示例），在终端里完成「读取 → 认领 → 完成」。
 
 > 演示数据中的 3 个 AI 助手待办任务（发布说明、验收用例清单、Agent API 调用示例）专门为「读取并自动完成」准备，本地模式即可产出完整交付内容。
 
@@ -127,9 +148,11 @@ python -m app.seed --reset
 | **模型模式** | 配置了 API Key（页面设置或 `LLM_API_KEY` 环境变量） | OpenAI 兼容模型的流式工具调用：开放式对话、按上下文追问澄清、按需求内容智能拆解任务、生成更丰富的交付说明。默认提供 DeepSeek / OpenAI / 通义千问预设，可填任意兼容地址（Kimi、本地 vLLM / Ollama 等） |
 | **本地模式** | 未配置 Key（默认） | 确定性的意图路由 + 多轮向导：查询与工作简报、新建 / 更新项目 / 需求 / 任务 / BUG、5 问需求澄清（新建与已有需求）、任务拆解、读取 AI 任务并自动完成。无需任何外部服务即可完整演示 |
 
-- 页面「AI 助手 → 模型设置」可随时切换；切到模型模式不会改动站点数据。模型请求失败时，消息区会显示可读错误（鉴权、网络、超时、模型 404 等），不会静默失败。
+- **模型配置为全局设置**：只有管理员能看到并操作「AI 助手 → 模型设置」（后端 `GET/PUT /api/ai/settings`、`POST /api/ai/settings/test` 同样仅管理员可用，普通成员访问返回 403）。管理员保存 Key 与模型后，**所有成员默认共用这个模型**：普通成员在 AI 页面只看到当前模型名与「由管理员统一配置」提示，调用时直接走同一份 `ai_settings` / 环境变量配置。
+- 切到模型模式不会改动站点数据。模型请求失败时，消息区会显示可读错误（鉴权、网络、超时、模型 404 等），不会静默失败。
 - API Key 只保存在服务端 `ai_settings` 表（或环境变量），任何接口都只返回掩码；前端不接触明文 Key。
-- 模型调用与本地模式最终都落到同一套工具执行器 `backend/app/services/ai_tools.py`，因此两条路径的行为、校验与副作用完全一致。
+- **会话按成员隔离**：`ai_sessions.user_id` 记录归属，每个成员只看到自己的会话与消息，管理员也不能读取其他成员的会话（返回 404）。
+- **以当前登录成员身份执行**：AI 助手读取「我的任务 / 我的看板」，新建项目 / 任务时的默认负责人、创建人、提交人都是当前登录成员；`assignee=me` 在工具与本地向导里解析为当前登录成员。模型调用与本地模式最终都落到同一套工具执行器 `backend/app/services/ai_tools.py`。
 
 ### 工具清单
 
@@ -181,11 +204,11 @@ python -m app.seed --reset
 | `error` | 可读错误信息（鉴权 / 连接 / 超时 / 模型返回错误等） |
 | `done` | 已持久化的最终消息（含工具时间线）与会话信息 |
 
-会话与消息持久化在 `ai_sessions` / `ai_messages`，页面刷新或从左侧会话列表进入均可回看完整的工具调用记录。
+会话与消息持久化在 `ai_sessions` / `ai_messages`（按 `user_id` 归属当前登录成员），页面刷新或从左侧会话列表进入均可回看完整的工具调用记录。`/api/ai/chat` 与其他业务接口一样需要登录 `Authorization: Bearer <token>`。
 
 ## 对 AI 友好：Agent 接入
 
-站点首先是一套 API，界面只是它的一个客户端。外部 AI 与脚本可以从三个入口了解全部能力：
+站点首先是一套 API，界面只是它的一个客户端。外部 AI 与脚本可以从以下入口了解全部能力：
 
 | 入口 | 说明 |
 | --- | --- |
@@ -216,29 +239,51 @@ curl -s -X POST "$BASE/api/agent/tasks/12/complete" \
   -d '{"summary": "已完成…（做了什么、产出、验证方式）", "consumed_hours": 1.5}'
 ```
 
-- `GET /api/agent/tasks` 支持 `assignee=ai|me|any|<姓名或ID>`、`status=todo|doing|done|active|all`、`project_id`、`limit`。
+- Agent API 使用独立令牌（`X-API-Key`），**不需要也不接受站点登录 Token**；请勿把两者混用。
+- `GET /api/agent/tasks` 支持 `assignee=ai|me|any|<姓名、手机号或ID>`（`me` 指令牌创建者）、`status=todo|doing|done|active|all`、`project_id`、`limit`。
 - `POST /complete` 的 `status` 默认为 `done`；执行受阻时传 `doing` 或 `todo` 并写明原因，不会把任务误标为完成，同时可用 `POST /api/agent/tasks/{id}/comment` 记录阻塞。
 - 令牌撤销立即生效：旧令牌再次请求返回 `401`（`X-API-Key` 与 `Bearer` 均失效）。
 - 页面「API 接入」会自动生成包含当前 Base URL 与最新令牌的提示词，可直接复制给 Claude Code、Cursor 等编程助手。
+
+### 站点登录与权限
+
+除 `/api/health`、`/api/auth/login`、Agent API（`/api/agent/*`，使用 `X-API-Key`）与文档外，所有站点 REST API 都需要请求头 `Authorization: Bearer <登录 token>`。登录：
+
+```bash
+curl -s -X POST "$BASE/api/auth/login" -H "Content-Type: application/json" \
+  -d '{"phone": "13800000001", "password": "123456"}'
+# → { "token": "…", "user": { "id": 1, "name": "林墨", "phone": "13800000001", "is_admin": true, … } }
+```
+
+| 能力 | 说明 |
+| --- | --- |
+| 账号字段 | 成员有 `name`、`phone`（唯一登录账号）、`password`（明文存储，响应永不返回）、`role`（职位说明）、`color`、`is_admin`（0/1）、`is_ai`；不再有邮箱字段 |
+| 登录会话 | 登录签发随机 Token，服务端 `user_sessions` 只保存 SHA-256 哈希，30 天有效；退出登录删除会话，旧 Token 立即 401 |
+| 个人资料 | `GET/PATCH /api/auth/me`：查看自己、修改姓名 / 手机号 / 密码 |
+| 禁止注册 | 没有注册接口；成员只能由管理员通过 `POST /api/users` 添加 |
+| 权限规则 | 管理员（`is_admin=1`）：全部操作 + 成员管理 + 模型配置；普通成员（`is_admin=0`）：除 `/api/users*` 与 `/api/ai/settings*` 外的全部功能（越权返回 403） |
+| 管理员保护 | 内置 AI 成员不可编辑 / 删除；管理员不能删除自己；至少保留一位管理员；管理员重置成员密码或修改手机号后该成员其他会话失效 |
 
 ### 核心 REST API
 
 | 资源 | 端点 |
 | --- | --- |
-| 站点 | `GET /api/meta`（当前用户、成员、枚举与中文标签）、`GET /api/dashboard`、`GET /api/search?q=` |
+| 登录与账号 | `POST /api/auth/login`、`POST /api/auth/logout`、`GET/PATCH /api/auth/me` |
+| 成员管理（仅管理员） | `GET/POST /api/users`、`PATCH/DELETE /api/users/{id}`（列表默认每页 20 个，支持 `limit=20/50/100` 与 `offset`、`q` 搜索） |
+| 站点 | `GET /api/meta`（当前登录成员、全部成员、枚举与中文标签）、`GET /api/dashboard`、`GET /api/search?q=` |
 | 项目 | `GET/POST /api/projects`、`GET/PATCH/DELETE /api/projects/{id}`、`GET /api/projects/{id}/activities` |
 | 需求 | `GET/POST /api/requirements`、`GET/PATCH/DELETE /api/requirements/{id}`、`GET/POST /api/requirements/{id}/comments` |
-| 任务 | `GET/POST /api/tasks`、`GET/PATCH/DELETE /api/tasks/{id}`、`GET/POST /api/tasks/{id}/comments` |
+| 任务 | `GET/POST /api/tasks`、`GET/PATCH/DELETE /api/tasks/{id}`、`GET/POST /api/tasks/{id}/comments`（列表 `status=active` 表示未取消，供看板分页） |
 | BUG | `GET/POST /api/bugs`、`GET/PATCH/DELETE /api/bugs/{id}`、`GET/POST /api/bugs/{id}/comments` |
-| AI | `POST /api/ai/chat`（SSE）、`GET/POST /api/ai/sessions`、`GET/PATCH/DELETE /api/ai/sessions/{id}`、`GET/PUT /api/ai/settings`、`POST /api/ai/settings/test`、`GET /api/ai/status` |
+| AI | `POST /api/ai/chat`（SSE）、`GET/POST /api/ai/sessions`、`GET/PATCH/DELETE /api/ai/sessions/{id}`、`GET /api/ai/status`（全部成员）；`GET/PUT /api/ai/settings`、`POST /api/ai/settings/test`（**仅管理员**） |
 | 令牌 | `GET/POST /api/ai/tokens`、`DELETE /api/ai/tokens/{id}` |
-| Agent | `GET /api/agent/tasks`、`GET /api/agent/tasks/{id}`、`POST /api/agent/tasks/{id}/claim|complete|comment` |
+| Agent | `GET /api/agent/tasks`、`GET /api/agent/tasks/{id}`、`POST /api/agent/tasks/{id}/claim|complete|comment`（`X-API-Key`） |
 
 约定：
 
-- 列表统一返回 `{ "items": [...], "total": n }`，支持组合筛选与 `limit` / `offset`。
-- 错误统一为 `{ "detail": "中文可读说明" }`，并用正确的 HTTP 状态码（400 参数 / 404 不存在 / 401 令牌失效）。
-- 列表筛选中的 `assignee` 直接接受 `me`、`ai`、成员姓名或 ID，方便人和 AI 使用同一套调用方式。
+- 列表统一返回 `{ "items": [...], "total": n }`，支持组合筛选与 `limit` / `offset`；需求与 BUG 列表同样支持分页。前端主要列表默认每页 20 条，可选 20 / 50 / 100。
+- 错误统一为 `{ "detail": "中文可读说明" }`，并使用正确的 HTTP 状态码（400 参数 / 401 未登录或令牌失效 / 403 无权限 / 404 不存在）。
+- 列表筛选中的 `assignee` 直接接受 `me`（当前登录成员）、`ai`、成员姓名、手机号或 ID；前端需求 / 任务 / BUG 页面默认把负责人筛选设为当前登录成员。
 - 枚举值与中文标签以 `GET /api/meta` 为准；例如任务状态 `todo/doing/done/cancelled`、需求状态 `draft/clarifying/confirmed/in_progress/done/closed`、BUG 状态 `open/confirmed/resolved/closed`。
 
 ## 架构与代码结构
@@ -250,10 +295,13 @@ curl -s -X POST "$BASE/api/agent/tasks/12/complete" \
 └───────────────┬──────────────────────────────────────────────────────┘
                 │ REST（JSON） + SSE（/api/ai/chat）
 ┌───────────────▼──────────────────────────────────────────────────────┐
-│ FastAPI 路由层  routers/（core, projects, requirements, tasks, bugs,  │
-│                          ai, agent）                                  │
+│ 认证与权限      auth.py（Bearer 登录会话 · AuthContextMiddleware ·      │
+│                 require_user / require_admin）                        │
 ├──────────────────────────────────────────────────────────────────────┤
-│ 业务操作层      services/ops.py —— 所有写入的唯一入口                    │
+│ FastAPI 路由层  routers/（auth, users, core, projects, requirements,  │
+│                          tasks, bugs, ai, agent）                     │
+├──────────────────────────────────────────────────────────────────────┤
+│ 业务操作层      services/ops.py + accounts.py —— 所有写入的唯一入口      │
 │   UI / REST / AI 工具 / 外部 Agent 共用同一套校验、状态流转与动态记录       │
 ├───────────────────────────────┬──────────────────────────────────────┤
 │ AI 服务                        │ 数据访问                              │
@@ -269,29 +317,31 @@ curl -s -X POST "$BASE/api/agent/tasks/12/complete" \
 pms/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py            # FastAPI 应用、CORS、OpenAPI 元数据、SPA 托管、/llms.txt
+│   │   ├── main.py            # FastAPI 应用、CORS、Auth 中间件、OpenAPI 元数据、SPA 托管、/llms.txt
+│   │   ├── auth.py            # 登录会话（user_sessions）、AuthContextMiddleware、require_user / require_admin
 │   │   ├── config.py          # pydantic-settings 配置（.env / 环境变量）
-│   │   ├── database.py        # 引擎与会话（SQLite WAL / MySQL 连接池）
-│   │   ├── models.py          # SQLAlchemy 2 模型（11 张表）
+│   │   ├── database.py        # 引擎与会话（SQLite WAL / MySQL 连接池）、旧库结构检查
+│   │   ├── models.py          # SQLAlchemy 2 模型（12 张表）
 │   │   ├── schemas.py         # Pydantic 请求/响应模型与 OpenAPI 说明
 │   │   ├── constants.py       # 枚举与中文标签
-│   │   ├── seed.py            # 演示数据；python -m app.seed --reset
+│   │   ├── seed.py            # 演示数据（含演示账号）；python -m app.seed --reset
 │   │   ├── services/
 │   │   │   ├── ops.py         # 业务操作层（CRUD、状态流转、动态、看板、搜索、令牌）
+│   │   │   ├── accounts.py    # 成员账号管理（添加 / 编辑 / 权限保护 / 个人资料）
 │   │   │   ├── serializers.py # ORM → 响应模型
 │   │   │   ├── ai_tools.py    # 25 个 AI 工具定义与执行器
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
-│   │   └── routers/           # core / projects / requirements / tasks / bugs / ai / agent
-│   ├── tests/                 # pytest 端到端测试（9 项）
+│   │   └── routers/           # auth / users / core / projects / requirements / tasks / bugs / ai / agent
+│   ├── tests/                 # pytest 端到端测试（14 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── lib/               # api.ts（REST + SSE 解析）、types.ts、format.ts、store.tsx、hooks.ts
-│   │   ├── components/        # Layout、ui、forms、drawers、overlays、AiPanels、TaskCard
-│   │   ├── pages/             # Dashboard / Projects / ProjectDetail / Requirements / Tasks / Bugs / AIPage
-│   │   └── styles/            # tokens / base / openui / layout / components / pages / ai
+│   │   ├── lib/               # api.ts（Token 注入、401 处理、REST + SSE 解析）、types.ts、format.ts、store.tsx、hooks.ts
+│   │   ├── components/        # Layout、ui（含 Pager）、forms、drawers、overlays、AiPanels、TaskCard、Brand
+│   │   ├── pages/             # Login / Dashboard / Projects / ProjectDetail / Requirements / Tasks / Bugs / AIPage / Users
+│   │   └── styles/            # tokens / base / openui / layout / components / pages / ai / auth
 │   ├── dist/                  # 已构建产物（由 FastAPI 直接托管）
 │   └── package.json
 ├── scripts/
@@ -308,6 +358,8 @@ pms/
 
 ### 后端关键设计
 
+- **请求级登录上下文**：`AuthContextMiddleware` 解析 `Authorization: Bearer` 令牌并把当前成员 ID 写入 `request.state` 与 ContextVar。`ops.get_current_user()` 因此在 REST、SSE 流式 AI、本地向导和工具调用中都自动指向当前登录成员——「我的任务」、默认负责人、创建人 / 提交人天然正确，普通成员与管理员看到的数据也各自按身份计算；AI 会话按 `user_id` 隔离。
+- **权限双层校验**：后端通过路由依赖执行 `require_user`（登录）与 `require_admin`（仅管理员：`/api/users*`、`/api/ai/settings*`），前端同时隐藏入口（普通成员无「成员管理」导航、无「模型设置」按钮与切换入口，直接访问 `/users` 显示无权限页）。
 - **单一业务入口**：所有写入都经过 `services/ops.py`。AI 工具、外部 Agent API、REST 路由与界面共用同一套校验、状态流转、完成时间、评论与动态逻辑，不会出现「API 改了但看板没更新」的问题。
 - **AI 工具即业务能力**：`ai_tools.py` 的工具不是提示词里的假动作，而是直接调用 `ops` 的真实操作；每个工具返回统一的 `{ok, summary, data, link}`，前端据此渲染时间线并在写操作后刷新页面数据。
 - **完成说明是一等字段**：任务有 `acceptance_criteria`（完成标准）与 `completion_note`（完成说明）；AI 与外部 Agent 完成任务时必须写入说明，自动进入任务评论与动态，便于人工复核。
@@ -318,16 +370,17 @@ pms/
 
 | 表 | 关键字段 | 说明 |
 | --- | --- | --- |
-| `users` | name, role, color, is_ai, is_current | 成员与 AI 执行成员（当前用户为林墨） |
+| `users` | name, phone(唯一，可空仅 AI), password(明文，接口不返回), role, color, is_ai, is_admin(0/1) | 成员与 AI 执行成员；已移除 email / is_current；`is_admin` 以 0/1 存储（SQLite INTEGER / MySQL TINYINT(1)） |
+| `user_sessions` | user_id, token_hash(唯一), created_at, last_seen_at, expires_at | 登录会话；只保存 Token 的 SHA-256 哈希，退出登录即删除，30 天过期 |
 | `projects` | name, key(唯一), description, color, status, owner_id, start_date, due_date | 项目 |
 | `requirements` | project_id, title, description, acceptance_criteria, status, priority, category, source, creator_id, assignee_id | 需求 |
 | `tasks` | project_id, requirement_id, title, description, acceptance_criteria, status, priority, assignee_id, estimate_hours, consumed_hours, start_date, due_date, tags(JSON), completion_note, completed_at | 任务；`acceptance_criteria` + `completion_note` 支撑 AI 执行闭环 |
 | `bugs` | project_id, requirement_id, task_id, title, description, steps, environment, severity, priority, status, reporter_id, assignee_id, resolution, resolved_at | 缺陷 |
 | `comments` | entity_type + entity_id, user_id, content | 需求 / 任务 / BUG / 项目评论（多态） |
 | `activities` | entity_type + entity_id, project_id, actor_id, action, detail | 协作动态 |
-| `ai_sessions` / `ai_messages` | title, context(JSON) / role, content, tool_trace(JSON) | AI 会话、消息与工具调用记录；`context` 保存本地向导状态 |
-| `ai_settings` | base_url, api_key, model | 页面保存的模型配置（单行） |
-| `api_tokens` | name, prefix, token_hash(唯一), last_used_at, revoked_at | 外部 Agent 令牌（SHA-256 哈希） |
+| `ai_sessions` / `ai_messages` | user_id, title, context(JSON) / role, content, tool_trace(JSON) | AI 会话按成员隔离；`context` 保存该成员本地向导状态 |
+| `ai_settings` | base_url, api_key, model | 全局模型配置（单行）；仅管理员可读写，保存后所有成员共用 |
+| `api_tokens` | created_by_id, name, prefix, token_hash(唯一), last_used_at, revoked_at | 外部 Agent 令牌（SHA-256 哈希）；`me` 解析为令牌创建者 |
 
 所有日期时间以「无时区 UTC」入库、序列化为带 `Z` 的 ISO 时间，业务日期（截止 / 今天 / 逾期）按 `APP_TZ`（默认东八区）计算，兼容 SQLite 与 MySQL。
 
@@ -364,18 +417,22 @@ pms/
 
 说明：
 
-- 模型定义全部使用跨库类型（`String(n)` / `Text` / `Date` / `DateTime` / `Float` / `Boolean` / `JSON`），没有 SQLite 专属字段；SQLite 的 `PRAGMA` 仅在 SQLite 引擎上设置。
+- 模型定义全部使用跨库类型（`String(n)` / `Text` / `Date` / `DateTime` / `Float` / `Boolean` / `JSON`），没有 SQLite 专属字段；SQLite 的 `PRAGMA` 仅在 SQLite 引擎上设置。`is_admin` 在 SQLite 中为 INTEGER 0/1，在 MySQL 中为 TINYINT(1) 0/1，语义一致。
+- 迁移清单已包含新表 `user_sessions` 与新增字段（`users.phone/password/is_admin`、`ai_sessions.user_id`、`api_tokens.created_by_id`）；从旧版（email 结构）升级时请先重置 SQLite 演示库，再迁移到 MySQL。
 - 空库启动时 `Base.metadata.create_all` 会自动建表；生产环境若需要版本化迁移，可在现有模型基础上接入 Alembic。
 - 从 MySQL 切回 SQLite 只需移除 `DATABASE_URL` 或改回 `sqlite:///…`。
+- 密码按需求约定以明文保存在 `users.password`（仅内部小团队使用）；如未来对外部署，建议改为 bcrypt/argon2 哈希并强制 HTTPS。
 
 ## 开发与测试
 
 ```bash
-# 后端测试（使用独立的临时 SQLite 库，不污染演示数据）
+# 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 9 passed：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
-#           本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除
+# 14 passed：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+#            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
+#            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
+#            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享
 
 # 前端类型检查与构建
 cd frontend
@@ -383,10 +440,15 @@ npx tsc --noEmit
 npm run build
 ```
 
-测试覆盖的关键路径：
+测试与端到端验证覆盖的关键路径：
 
-- 未认证、无效令牌、有效令牌、令牌撤销后 401（`X-API-Key` 与 `Bearer`）
-- Agent API 读取 → 认领 → 提交完成说明 → 完成说明 / 评论 / 工时落库
+- 未登录 / 无效 Token 访问业务接口返回 401；登录成功返回 Token；错误密码 401；退出登录后 Token 立即失效
+- 修改个人资料：姓名 / 手机号 / 密码；手机号唯一校验；重置密码后旧登录态失效
+- 权限：普通成员可访问全部业务接口、不能访问 `/api/users*` 与 `/api/ai/settings*`（403）；无注册接口；管理员添加 / 编辑 / 删除成员；不能删除自己、AI 成员或最后一位管理员
+- 普通成员的看板、`assignee=me` 与 AI 助手均以自己的身份执行；AI 会话按成员隔离（管理员也不能读取他人会话）
+- 全局模型：管理员保存后普通成员 `/api/ai/status` 立即显示该模型且无法读写配置；清除后全体回退本地模式
+- 浏览器实测：登录页（演示账号、错误提示）、需求 / 任务 / BUG 默认负责人、看板 / 列表分页（每页 20、翻页、切换 50 条）、管理员添加成员、新成员无管理入口与无权限页、个人资料改名、普通成员苏辰的数据视图
+- Agent API 读取 → 认领 → 提交完成说明 → 完成说明 / 评论 / 工时落库；令牌撤销后 401
 - 本地模式 5 问需求澄清 → 创建结构化需求 → 一次生成关联任务 → 自动完成全部 AI 待办并写入可交付内容
 - 任务状态往返时 `completed_at` 正确设置与清空；删除需求后任务 / BUG 保留并解除关联
 - 模型 Key 不回显、留空不覆盖、可清除回退本地模式
@@ -396,13 +458,17 @@ npm run build
 **有意做的简化（相对禅道）：**
 
 - 六个模块、一套状态机；去掉产品 / 计划 / 发布 / 测试单 / 文档 / 组织管理等重模块。
-- 单工作区、单当前用户，不做登录与完整 RBAC（成员用于负责人、评论与动态展示；当前用户为「林墨」）。这使本地启动与 AI 调用零门槛。
+- 单工作区；权限只做「管理员 / 普通成员」两级，不引入细粒度项目角色或 RBAC 矩阵。目前仅「成员管理」与「模型配置」为管理员专属，其余业务功能对全部登录成员开放。
+- 不开放注册，成员由管理员线下开通；密码按需求以明文存储（小团队内部工具），接口响应不返回密码字段。
 - 评论为扁平结构，无附件与 @ 提醒；动态只保留最近协作事件；不使用 WebSocket，页面在写操作后主动刷新。
-- 本地模式是确定性的规则向导，不追求开放式闲聊；需要自由对话时接入任意 OpenAI 兼容模型即可。
+- 列表分页由后端 `limit/offset` 驱动，前端默认每页 20 条、可选 20 / 50 / 100；项目详情内的需求 / 任务 / BUG 列表使用同样的分页控件与默认值。
+- 本地模式是确定性的规则向导，不追求开放式闲聊；需要自由对话时由管理员配置任意 OpenAI 兼容模型即可，所有成员共用。
+- 模型配置为实例级全局配置（单行 `ai_settings` + 环境变量兜底），不是成员级个人配置。
 
 **后续可演进方向：**
 
-- 认证与 RBAC、多工作区、通知（站内 / 飞书 / 邮件）
+- 更细粒度角色 / 项目成员权限、多工作区、通知（站内 / 飞书 / 邮件）
+- 密码哈希与登录限流、会话管理页（查看 / 踢出其他设备）
 - 附件、@ 提及、需求父子拆分、迭代与里程碑、工时报表
 - MCP Server 封装（复用现有工具定义），让本地编程助手零配置接入
 - 基于 OpenUI Lang 的生成式报表 / 仪表盘，让 AI 直接生成可交互的经营视图

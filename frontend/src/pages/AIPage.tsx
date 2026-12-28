@@ -49,7 +49,7 @@ const STARTERS = [
 const QUICK_PROMPTS = ["查看我的任务", "列出待澄清需求", "查看未关闭 BUG", "新建任务：整理项目周报，项目：轻舟 PMS，负责人：AI 助手"];
 
 export function AIPage() {
-  const { toast, invalidate, askConfirm, aiStatus, meta } = useApp();
+  const { toast, invalidate, askConfirm, aiStatus, meta, isAdmin } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -324,7 +324,9 @@ export function AIPage() {
 
   const grouped = useMemo(() => groupSessions(sessions), [sessions]);
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
-  const title = view === "settings" ? "模型设置" : view === "api" ? "API 接入" : activeSession?.title || (messages[0]?.role === "user" ? messages[0].content.slice(0, 22) : "新对话");
+  // 模型配置仅管理员可见；普通成员即使内部状态误切到 settings 也会回落到对话
+  const activeView: View = view === "settings" && !isAdmin ? "chat" : view;
+  const title = activeView === "settings" ? "模型设置" : activeView === "api" ? "API 接入" : activeSession?.title || (messages[0]?.role === "user" ? messages[0].content.slice(0, 22) : "新对话");
   const me = meta?.current_user;
 
   return (
@@ -379,12 +381,14 @@ export function AIPage() {
               )}
             </div>
             <div className="ai-side-foot">
-              <button type="button" className={`ai-side-link ${view === "settings" ? "active" : ""}`} onClick={() => setView("settings")}>
-                <Settings size={15} />
-                模型设置
-                <span className={`ai-side-link-badge ${aiStatus?.mode === "llm" ? "llm" : "local"}`}>{aiStatus?.mode === "llm" ? "已连接" : "本地模式"}</span>
-              </button>
-              <button type="button" className={`ai-side-link ${view === "api" ? "active" : ""}`} onClick={() => setView("api")}>
+              {isAdmin && (
+                <button type="button" className={`ai-side-link ${activeView === "settings" ? "active" : ""}`} onClick={() => setView("settings")}>
+                  <Settings size={15} />
+                  模型设置
+                  <span className={`ai-side-link-badge ${aiStatus?.mode === "llm" ? "llm" : "local"}`}>{aiStatus?.mode === "llm" ? "已连接" : "本地模式"}</span>
+                </button>
+              )}
+              <button type="button" className={`ai-side-link ${activeView === "api" ? "active" : ""}`} onClick={() => setView("api")}>
                 <Terminal size={15} />
                 API 接入
                 <span className="ai-side-link-badge">Agent</span>
@@ -400,15 +404,21 @@ export function AIPage() {
                   <Sparkles size={14} />
                 </span>
                 <span className="ai-top-title">{title}</span>
-                {view === "chat" && (
-                  <button type="button" className={`ai-mode-pill ${aiStatus?.mode === "llm" ? "llm" : ""}`} onClick={() => setView("settings")} title="查看或修改模型设置">
-                    <span className="status-dot" />
-                    {aiStatus?.mode === "llm" ? `${aiStatus.model}` : "本地模式"}
-                  </button>
-                )}
+                {activeView === "chat" &&
+                  (isAdmin ? (
+                    <button type="button" className={`ai-mode-pill ${aiStatus?.mode === "llm" ? "llm" : ""}`} onClick={() => setView("settings")} title="查看或修改模型设置">
+                      <span className="status-dot" />
+                      {aiStatus?.mode === "llm" ? `${aiStatus.model}` : "本地模式"}
+                    </button>
+                  ) : (
+                    <span className={`ai-mode-pill ${aiStatus?.mode === "llm" ? "llm" : ""}`} title="模型由管理员统一配置，所有成员共用">
+                      <span className="status-dot" />
+                      {aiStatus?.mode === "llm" ? `${aiStatus.model}` : "本地模式"}
+                    </span>
+                  ))}
               </div>
               <div className="ai-top-actions">
-                {view !== "chat" ? (
+                {activeView !== "chat" ? (
                   <Button variant="secondary" size="small" iconLeft={<ArrowLeft size={13} />} onClick={() => setView("chat")}>
                     返回对话
                   </Button>
@@ -427,9 +437,9 @@ export function AIPage() {
               </div>
             </div>
 
-            {view === "settings" ? (
+            {activeView === "settings" ? (
               <SettingsPanel onBack={() => setView("chat")} />
-            ) : view === "api" ? (
+            ) : activeView === "api" ? (
               <ApiPanel latestToken={latestToken} setLatestToken={setLatestToken} onBack={() => setView("chat")} />
             ) : loadingSession ? (
               <div className="ai-messages">
@@ -472,10 +482,16 @@ export function AIPage() {
                   </div>
                   <div className="ai-welcome-mode">
                     <span className={`status-dot ${aiStatus?.mode === "llm" ? "" : "local"}`} />
-                    {aiStatus?.mode === "llm" ? `已连接 ${aiStatus.model}（${aiStatus.provider}），工具调用已开启` : "当前为本地模式，无需 API Key 即可完成查询、澄清、拆解与自动执行"}
-                    <button type="button" className="text-link accent" style={{ marginLeft: 4 }} onClick={() => setView("settings")}>
-                      切换模型
-                    </button>
+                    {aiStatus?.mode === "llm"
+                      ? `已连接 ${aiStatus.model}（${aiStatus.provider}）${isAdmin ? "，工具调用已开启" : "，所有成员统一使用（由管理员配置）"}`
+                      : isAdmin
+                        ? "当前为本地模式，无需 API Key 即可完成查询、澄清、拆解与自动执行"
+                        : "当前为本地模式（模型由管理员统一配置），仍可完成查询、澄清、拆解与自动执行"}
+                    {isAdmin && (
+                      <button type="button" className="text-link accent" style={{ marginLeft: 4 }} onClick={() => setView("settings")}>
+                        切换模型
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Info, X, XCircle } from "lucide-react";
 import { MarkDownRenderer, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui";
 import remarkGfm from "remark-gfm";
 import { useApp } from "../lib/store";
@@ -161,6 +161,87 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
   return (
     <div className={`md-body ${className}`}>
       <MarkDownRenderer textMarkdown={text} variant="clear" options={{ remarkPlugins: [remarkGfm] }} />
+    </div>
+  );
+}
+
+/* ---------------------------------- 分页 ---------------------------------- */
+
+export const PAGE_SIZE_OPTIONS = [20, 50, 100];
+
+function pageNumbers(current: number, pages: number): (number | "ellipsis")[] {
+  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+  const set = new Set<number>([1, pages, current, current - 1, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((n) => set.add(n));
+  if (current >= pages - 2) [pages - 3, pages - 2, pages - 1].forEach((n) => set.add(n));
+  const sorted = [...set].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const result: (number | "ellipsis")[] = [];
+  let prev = 0;
+  for (const n of sorted) {
+    if (prev && n - prev > 1) result.push("ellipsis");
+    result.push(n);
+    prev = n;
+  }
+  return result;
+}
+
+export function Pager({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  onPageSizeChange,
+  itemLabel = "条",
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+  itemLabel?: string;
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(Math.max(1, page), pages);
+  const numbers = pageNumbers(current, pages);
+  return (
+    <div className="pager">
+      <div className="pager-info">
+        共 <b className="num">{total}</b> {itemLabel} · 第 <b className="num">{current}</b> / <span className="num">{pages}</span> 页
+      </div>
+      <div className="pager-controls">
+        <SelectField
+          className="pager-size"
+          value={String(pageSize)}
+          onChange={(v) => onPageSizeChange(Number(v))}
+          options={PAGE_SIZE_OPTIONS.map((n) => ({ value: String(n), label: `每页 ${n} 条` }))}
+        />
+        <div className="pager-pages" role="group" aria-label="分页">
+          <button type="button" className="pager-btn pager-arrow" disabled={current <= 1} onClick={() => onPageChange(current - 1)} aria-label="上一页" title="上一页">
+            <ChevronLeft size={14} />
+          </button>
+          {numbers.map((n, i) =>
+            n === "ellipsis" ? (
+              <span key={`e-${i}`} className="pager-ellipsis">
+                …
+              </span>
+            ) : (
+              <button
+                key={n}
+                type="button"
+                className={`pager-btn ${n === current ? "active" : ""}`}
+                onClick={() => onPageChange(n)}
+                aria-current={n === current ? "page" : undefined}
+                aria-label={`第 ${n} 页`}
+              >
+                {n}
+              </button>
+            ),
+          )}
+          <button type="button" className="pager-btn pager-arrow" disabled={current >= pages} onClick={() => onPageChange(current + 1)} aria-label="下一页" title="下一页">
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

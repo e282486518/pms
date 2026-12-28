@@ -18,10 +18,54 @@ class ORMModel(BaseModel):
 class UserOut(ORMModel):
     id: int
     name: str
-    email: str
+    phone: str | None = None
     role: str
     color: str
     is_ai: bool
+    is_admin: bool = False
+    created_at: UTCDateTime | None = None
+
+
+# ---------- 登录与成员管理 ----------
+
+
+class LoginRequest(BaseModel):
+    phone: str = Field(min_length=3, max_length=20, description="手机号")
+    password: str = Field(min_length=1, max_length=64, description="密码（明文，仅用于登录校验）")
+
+
+class LoginResponse(BaseModel):
+    token: str
+    user: UserOut
+
+
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=40, description="姓名")
+    phone: str | None = Field(default=None, max_length=20, description="手机号")
+    password: str | None = Field(default=None, max_length=64, description="新密码；留空表示不修改")
+
+
+class UserCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=40, description="姓名")
+    phone: str = Field(min_length=6, max_length=20, description="手机号（登录账号，唯一）")
+    password: str = Field(min_length=4, max_length=64, description="初始密码（明文保存）")
+    role: str = Field(default="成员", max_length=80, description="职位 / 角色说明")
+    color: str | None = Field(default=None, max_length=20, description="头像颜色，留空自动分配")
+    is_admin: bool = Field(default=False, description="是否管理员：true=管理员，false=普通成员")
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    phone: str | None = Field(default=None, max_length=20)
+    password: str | None = Field(default=None, max_length=64, description="重置密码；留空表示不修改")
+    role: str | None = Field(default=None, max_length=80)
+    color: str | None = Field(default=None, max_length=20)
+    is_admin: bool | None = Field(default=None, description="是否管理员")
+
+
+class UserList(BaseModel):
+    items: list[UserOut]
+    total: int
 
 
 class ProjectBrief(BaseModel):

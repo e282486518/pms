@@ -20,12 +20,13 @@ def seed_database(db) -> None:
     now = utcnow()
 
     # ------------------------------------------------------------------ 成员
+    # 预置成员（演示密码均为 123456，明文存储；林墨为管理员）
     users = {
-        "me": models.User(name="林墨", email="linmo@qingzhou.local", role="产品负责人", color="#1F5D4C", is_current=True),
-        "su": models.User(name="苏辰", email="suchen@qingzhou.local", role="前端工程师", color="#B7622F"),
-        "chen": models.User(name="陈屿", email="chenyu@qingzhou.local", role="后端工程师", color="#3E5C8A"),
-        "tang": models.User(name="唐可", email="tangke@qingzhou.local", role="测试与体验", color="#7A5A8F"),
-        "ai": models.User(name="AI 助手", email="ai@qingzhou.local", role="自动化执行单元", color="#242821", is_ai=True),
+        "me": models.User(name="林墨", phone="13800000001", password="123456", role="产品负责人", color="#1F5D4C", is_admin=True),
+        "su": models.User(name="苏辰", phone="13800000002", password="123456", role="前端工程师", color="#B7622F"),
+        "chen": models.User(name="陈屿", phone="13800000003", password="123456", role="后端工程师", color="#3E5C8A"),
+        "tang": models.User(name="唐可", phone="13800000004", password="123456", role="测试与体验", color="#7A5A8F"),
+        "ai": models.User(name="AI 助手", phone=None, password=None, role="自动化执行单元", color="#242821", is_ai=True),
     }
     db.add_all(users.values())
     db.flush()
@@ -612,7 +613,7 @@ def seed_database(db) -> None:
             "将任务从「进行中」拖到「已完成」后，卡片移动成功，但已完成列头部的计数仍显示旧值。",
             "1. 进入任务看板并切换到「进行中」列\n2. 将任意任务拖到「已完成」列\n3. 观察已完成列头部计数",
             "Chrome 131 / v2.0.0-beta.3", 24)
-    add_bug("b_overdue", "pms", "r_board", "个人看板逾期任务缺少醒目标记", "minor", "medium", "open", "me", "su",
+    add_bug("b_overdue", "pms", "r_board", "个人看板逾期任务缺少醒目标记", "minor", "medium", "open", "su", "me",
             "逾期任务与普通任务的视觉差异不明显，只靠日期颜色区分，容易漏看。",
             "1. 进入个人看板\n2. 观察截止日期早于今天的任务卡片",
             "1440px 桌面端 / v2.0.0-beta.3", 50)

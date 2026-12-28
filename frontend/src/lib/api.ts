@@ -18,6 +18,7 @@ import type {
   SearchItem,
   Task,
   TaskDetail,
+  User,
 } from "./types";
 
 export class ApiError extends Error {
@@ -27,6 +28,23 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+/* ---------------------------------- 登录令牌 ---------------------------------- */
+
+let authToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function authHeaders(): Record<string, string> {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
 }
 
 function buildQuery(params?: Record<string, unknown>): string {
@@ -47,11 +65,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...authHeaders(),
         ...(init?.headers || {}),
       },
     });
   } catch {
     throw new ApiError("无法连接到后端服务，请确认服务已启动。", 0);
+  }
+  if (res.status === 401 && path !== "/api/auth/login" && unauthorizedHandler) {
+    unauthorizedHandler();
   }
   if (res.status === 204) return undefined as T;
   let data: unknown = null;
@@ -86,6 +108,24 @@ export interface ProjectInput {
   owner_id?: number | null;
   start_date?: string | null;
   due_date?: string | null;
+}
+
+export interface UserCreateInput {
+  name: string;
+  phone: string;
+  password: string;
+  role?: string;
+  color?: string;
+  is_admin?: boolean;
+}
+
+export interface UserUpdateInput {
+  name?: string;
+  phone?: string;
+  password?: string;
+  role?: string;
+  color?: string;
+  is_admin?: boolean;
 }
 
 export interface RequirementInput {
@@ -142,6 +182,7 @@ export interface TaskQuery {
   due?: string;
   order_by?: string;
   limit?: number;
+  offset?: number;
 }
 
 export interface RequirementQuery {
@@ -151,6 +192,8 @@ export interface RequirementQuery {
   category?: string;
   assignee?: string;
   q?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface BugQuery {
@@ -160,12 +203,36 @@ export interface BugQuery {
   priority?: string;
   assignee?: string;
   q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface UserQuery {
+  q?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export const api = {
   meta: () => request<Meta>("/api/meta"),
   dashboard: () => request<DashboardData>("/api/dashboard"),
   search: (q: string) => request<{ query: string; items: SearchItem[] }>(`/api/search${buildQuery({ q })}`),
+
+  auth: {
+    login: (phone: string, password: string) =>
+      request<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ phone, password }) }),
+    logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+    me: () => request<User>("/api/auth/me"),
+    updateMe: (data: { name?: string; phone?: string; password?: string }) =>
+      request<User>("/api/auth/me", { method: "PATCH", body: JSON.stringify(data) }),
+  },
+
+  users: {
+    list: (params?: UserQuery) => request<ListResponse<User>>(`/api/users${buildQuery(params as Record<string, unknown>)}`),
+    create: (data: UserCreateInput) => request<User>("/api/users", { method: "POST", body: JSON.stringify(data) }),
+    update: (id: number, data: UserUpdateInput) => request<User>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+    remove: (id: number) => request<void>(`/api/users/${id}`, { method: "DELETE" }),
+  },
 
   projects: {
     list: (params?: Record<string, unknown>) => request<ListResponse<Project>>(`/api/projects${buildQuery(params)}`),
@@ -232,7 +299,7 @@ export async function streamChat(
   try {
     res = await fetch("/api/ai/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -240,6 +307,7 @@ export async function streamChat(
     if ((err as Error).name === "AbortError") return;
     throw new ApiError("无法连接到后端服务，请确认服务已启动。", 0);
   }
+  if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
   if (!res.ok || !res.body) {
     let message = `对话请求失败（${res.status}）`;
     try {

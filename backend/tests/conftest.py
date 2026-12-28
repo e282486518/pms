@@ -43,9 +43,23 @@ def parse_sse(text: str) -> list[tuple[str, dict]]:
     return events
 
 
+ADMIN_PHONE = "13800000001"
+DEMO_PASSWORD = "123456"
+MEMBER_PHONE = "13800000002"
+
+
+def login_headers(client: TestClient, phone: str, password: str = DEMO_PASSWORD) -> dict[str, str]:
+    resp = client.post("/api/auth/login", json={"phone": phone, "password": password})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['token']}"}
+
+
 @pytest.fixture(scope="session")
 def client():
+    """默认以管理员「林墨」登录的客户端；需要匿名或普通成员时覆盖 Authorization 头。"""
     with TestClient(app) as c:
+        headers = login_headers(c, ADMIN_PHONE)
+        c.headers.update(headers)
         yield c
     for suffix in ("", "-wal", "-shm", "-journal"):
         p = Path(str(TEST_DB) + suffix)

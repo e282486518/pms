@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import models, schemas
+from .. import auth, models, schemas
 from ..database import SessionLocal, get_db
 from ..services import llm_agent, local_agent, ops
 from ..services.llm_agent import test_llm_connection
@@ -29,9 +29,11 @@ def _session_out(s: models.AISession) -> schemas.SessionOut:
     )
 
 
-def _get_session(db: Session, session_id: int) -> models.AISession:
+def _get_session(db: Session, session_id: int, owner_id: int) -> models.AISession:
     session = db.scalars(
-        select(models.AISession).options(selectinload(models.AISession.messages)).where(models.AISession.id == session_id)
+        select(models.AISession)
+        .options(selectinload(models.AISession.messages))
+        .where(models.AISession.id == session_id, models.AISession.user_id == owner_id)
     ).first()
     if session is None:
         raise ops.OpError(f"会话 #{session_id} 不存在", 404)
@@ -43,17 +45,22 @@ def ai_status(db: Session = Depends(get_db)):
     return ops.ai_status_out(db)
 
 
-@router.get("/sessions", response_model=list[schemas.SessionOut], summary="会话列表")
+@router.get("/sessions", response_model=list[schemas.SessionOut], summary="会话列表（仅当前登录成员）")
 def list_sessions(db: Session = Depends(get_db)):
+    me = ops.get_current_user(db)
     sessions = db.scalars(
-        select(models.AISession).options(selectinload(models.AISession.messages)).order_by(models.AISession.updated_at.desc(), models.AISession.id.desc())
+        select(models.AISession)
+        .options(selectinload(models.AISession.messages))
+        .where(models.AISession.user_id == me.id)
+        .order_by(models.AISession.updated_at.desc(), models.AISession.id.desc())
     ).all()
     return [_session_out(s) for s in sessions]
 
 
 @router.post("/sessions", response_model=schemas.SessionOut, status_code=201, summary="新建会话")
 def create_session(payload: schemas.SessionCreate | None = None, db: Session = Depends(get_db)):
-    session = models.AISession(title=(payload.title if payload and payload.title else "新对话"))
+    me = ops.get_current_user(db)
+    session = models.AISession(user_id=me.id, title=(payload.title if payload and payload.title else "新对话"))
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -62,7 +69,7 @@ def create_session(payload: schemas.SessionCreate | None = None, db: Session = D
 
 @router.get("/sessions/{session_id}", response_model=schemas.SessionDetail, summary="会话详情（含历史消息）")
 def get_session(session_id: int, db: Session = Depends(get_db)):
-    session = _get_session(db, session_id)
+    session = _get_session(db, session_id, ops.get_current_user(db).id)
     return schemas.SessionDetail(
         id=session.id,
         title=session.title,
@@ -75,7 +82,7 @@ def get_session(session_id: int, db: Session = Depends(get_db)):
 
 @router.patch("/sessions/{session_id}", response_model=schemas.SessionOut, summary="重命名会话")
 def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session = Depends(get_db)):
-    session = _get_session(db, session_id)
+    session = _get_session(db, session_id, ops.get_current_user(db).id)
     session.title = payload.title.strip() or "新对话"
     session.updated_at = utcnow()
     db.commit()
@@ -84,7 +91,7 @@ def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session 
 
 @router.delete("/sessions/{session_id}", status_code=204, summary="删除会话")
 def delete_session(session_id: int, db: Session = Depends(get_db)):
-    session = _get_session(db, session_id)
+    session = _get_session(db, session_id, ops.get_current_user(db).id)
     db.delete(session)
     db.commit()
     return Response(status_code=204)
@@ -101,13 +108,14 @@ def delete_session(session_id: int, db: Session = Depends(get_db)):
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
+    owner_id = ops.get_current_user(db).id
     if payload.session_id is not None:
-        session = _get_session(db, payload.session_id)
+        session = _get_session(db, payload.session_id, owner_id)
     else:
-        session = models.AISession(title="新对话")
+        session = models.AISession(user_id=owner_id, title="新对话")
         db.add(session)
         db.flush()
-        session = _get_session(db, session.id)
+        session = _get_session(db, session.id, owner_id)
 
     history = [{"role": m.role, "content": m.content} for m in session.messages if m.content and m.role in ("user", "assistant")]
     first_user_message = len([m for m in session.messages if m.role == "user"]) == 0
@@ -134,7 +142,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         error_message: str | None = None
         try:
             yield _sse("session", {"session_id": session_id, "title": session_title, "mode": "llm" if cfg["api_key"] else "local"})
-            current_session = _get_session(stream_db, session_id)
+            current_session = _get_session(stream_db, session_id, owner_id)
             generator = (
                 llm_agent.run_llm_agent(stream_db, cfg, history, payload.message, context)
                 if cfg["api_key"]
@@ -217,17 +225,17 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     )
 
 
-@router.get("/settings", response_model=schemas.AISettingsOut, summary="读取模型设置", description="API Key 永不回显明文，只返回掩码与来源。")
+@router.get("/settings", response_model=schemas.AISettingsOut, dependencies=[Depends(auth.require_admin)], summary="读取模型设置（仅管理员）", description="仅管理员可用。API Key 永不回显明文，只返回掩码与来源；所有成员共用这一份全局模型配置。")
 def get_ai_settings(db: Session = Depends(get_db)):
     return ops.ai_settings_out(db)
 
 
-@router.put("/settings", response_model=schemas.AISettingsOut, summary="保存模型设置", description="支持 DeepSeek、OpenAI 及任何 OpenAI 兼容服务；清除 Key 后自动回退本地模式（或环境变量 Key）。")
+@router.put("/settings", response_model=schemas.AISettingsOut, dependencies=[Depends(auth.require_admin)], summary="保存模型设置（仅管理员）", description="仅管理员可用。支持 DeepSeek、OpenAI 及任何 OpenAI 兼容服务；保存后所有成员默认使用该模型；清除 Key 后回退本地模式（或环境变量 Key）。")
 def update_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depends(get_db)):
     return ops.update_ai_settings(db, payload.model_dump(exclude_unset=True))
 
 
-@router.post("/settings/test", summary="测试模型连接", description="使用已保存配置与本次传入的临时配置发起一次最小请求，不保存设置。")
+@router.post("/settings/test", dependencies=[Depends(auth.require_admin)], summary="测试模型连接（仅管理员）", description="仅管理员可用。使用已保存配置与本次传入的临时配置发起一次最小请求，不保存设置。")
 async def test_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depends(get_db)):
     cfg = ops.effective_ai_config(db)
     base_url = (payload.base_url or cfg["base_url"]).strip().rstrip("/")
@@ -248,7 +256,7 @@ def list_tokens(db: Session = Depends(get_db)):
 
 @router.post("/tokens", response_model=schemas.TokenCreated, status_code=201, summary="创建 API 令牌", description="完整令牌只在创建时返回一次，服务端仅保存哈希。")
 def create_token(payload: schemas.TokenCreate, db: Session = Depends(get_db)):
-    token, raw = ops.create_token(db, payload.name)
+    token, raw = ops.create_token(db, payload.name, created_by_id=ops.get_current_user(db).id)
     base = ops.token_out(token)
     return schemas.TokenCreated(**base.model_dump(), token=raw)
 

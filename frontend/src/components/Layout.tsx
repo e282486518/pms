@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  AlertCircle,
   BookOpen,
   Braces,
   Bug as BugIcon,
@@ -8,14 +9,19 @@ import {
   FolderKanban,
   FolderPlus,
   LayoutDashboard,
+  LogOut,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
   SquareCheckBig,
+  UserCog,
+  Users,
 } from "lucide-react";
-import { Button } from "@openuidev/react-ui";
-import { useApp } from "../lib/store";
-import { Avatar } from "./ui";
+import { Button, Input } from "@openuidev/react-ui";
+import { errorMessage, useApp } from "../lib/store";
+import { Avatar, Field, Modal } from "./ui";
+import { BrandMark } from "./Brand";
 
 const NAV_MAIN = [
   { to: "/", label: "个人看板", icon: LayoutDashboard, end: true },
@@ -32,28 +38,21 @@ function currentLabel(pathname: string): string {
   if (pathname.startsWith("/tasks")) return "任务";
   if (pathname.startsWith("/bugs")) return "BUG";
   if (pathname.startsWith("/ai")) return "AI 助手";
+  if (pathname.startsWith("/users")) return "成员管理";
   return "页面";
 }
 
-function BrandMark({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <path
-        d="M13 39.5c7.5-1.2 13.8-4.2 19-9 5.2-4.8 9-11 11.5-18.5 1.3 8.6.3 15.7-3 21.5 4.2 1.2 7.5 3.3 10 6.3-8.7-.6-15.9.3-21.6 2.7-3.5-1.4-8.1-2.4-13.9-3z"
-        fill="#F5F2E9"
-      />
-      <path d="M22 48.5c7-.5 12.8-1.8 17.5-4" stroke="#E8A86B" strokeWidth="3.4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 export function Layout() {
-  const { meta, aiStatus, setCommandOpen, openForm } = useApp();
+  const { meta, aiStatus, me, isAdmin, setCommandOpen, openForm, logout, toast } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
   const [newOpen, setNewOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const newRef = useRef<HTMLDivElement>(null);
-  const me = meta?.current_user;
+  const userTriggerRef = useRef<HTMLButtonElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const memberCount = meta?.users.length ?? 0;
   const projectMatch = location.pathname.match(/^\/projects\/(\d+)$/);
   const defaultProjectId = projectMatch ? Number(projectMatch[1]) : undefined;
@@ -87,14 +86,47 @@ export function Layout() {
     };
   }, [newOpen]);
 
+  // 点击外部 / Esc 关闭用户菜单
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (userTriggerRef.current?.contains(target) || userMenuRef.current?.contains(target)) return;
+      setUserMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [userMenuOpen]);
+
   useEffect(() => {
     setNewOpen(false);
+    setUserMenuOpen(false);
   }, [location.pathname, location.search]);
 
   const createEntity = (type: "project" | "requirement" | "task" | "bug") => {
     setNewOpen(false);
     if (type !== "project" && defaultProjectId) openForm(type, { defaults: { project_id: defaultProjectId } });
     else openForm(type);
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setUserMenuOpen(false);
+    try {
+      await logout();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const label = currentLabel(location.pathname);
@@ -137,6 +169,16 @@ export function Layout() {
             <span>AI 助手</span>
             <span className="nav-extra">Agent</span>
           </NavLink>
+          {isAdmin && (
+            <>
+              <div className="nav-section">管理</div>
+              <NavLink to="/users" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`} title="成员管理（仅管理员）">
+                <Users />
+                <span>成员管理</span>
+                <span className="nav-extra nav-extra-admin">Admin</span>
+              </NavLink>
+            </>
+          )}
         </nav>
 
         <div className="sidebar-spacer" />
@@ -156,14 +198,67 @@ export function Layout() {
           </div>
         </button>
 
-        <div className="sidebar-user">
+        <button
+          ref={userTriggerRef}
+          type="button"
+          className="sidebar-user sidebar-user-btn"
+          onClick={() => setUserMenuOpen((v) => !v)}
+          aria-haspopup="menu"
+          aria-expanded={userMenuOpen}
+          title="账号与个人资料"
+        >
           <Avatar user={me} size="md" />
           <div className="sidebar-user-info">
-            <span className="sidebar-user-name">{me?.name ?? "—"}</span>
-            <span className="sidebar-user-role">{me?.role ?? ""}</span>
+            <span className="sidebar-user-name">
+              {me?.name ?? "—"}
+              {isAdmin && <ShieldCheck size={11} style={{ color: "#F0BE8B", marginLeft: 4, verticalAlign: -1 }} />}
+            </span>
+            <span className="sidebar-user-role">
+              {me?.role ?? ""}
+              {isAdmin ? " · 管理员" : ""}
+            </span>
           </div>
-        </div>
+          <ChevronDown size={13} className={`sidebar-user-caret ${userMenuOpen ? "open" : ""}`} />
+        </button>
       </aside>
+
+      {userMenuOpen && me && (
+        <div className="user-menu" ref={userMenuRef} role="menu">
+          <div className="user-menu-head">
+            <Avatar user={me} size="md" />
+            <div className="user-menu-info">
+              <div className="user-menu-name">
+                {me.name}
+                {isAdmin ? (
+                  <span className="pill pill-accent">
+                    <ShieldCheck size={10} /> 管理员
+                  </span>
+                ) : (
+                  <span className="pill pill-blue">普通成员</span>
+                )}
+              </div>
+              <div className="user-menu-sub">
+                {me.phone ?? "未设置手机号"} · {me.role}
+              </div>
+            </div>
+          </div>
+          <div className="user-menu-sep" />
+          <button
+            type="button"
+            className="user-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setUserMenuOpen(false);
+              setProfileOpen(true);
+            }}
+          >
+            <UserCog size={14} /> 个人资料
+          </button>
+          <button type="button" className="user-menu-item danger" role="menuitem" onClick={() => void handleLogout()} disabled={loggingOut}>
+            <LogOut size={14} /> {loggingOut ? "正在退出…" : "退出登录"}
+          </button>
+        </div>
+      )}
 
       <div className="main-area">
         <header className="topbar">
@@ -248,6 +343,106 @@ export function Layout() {
         </header>
         <Outlet />
       </div>
+
+      {profileOpen && me && <ProfileModal onClose={() => setProfileOpen(false)} />}
     </div>
+  );
+}
+
+function ProfileModal({ onClose }: { onClose: () => void }) {
+  const { me, updateProfile, toast } = useApp();
+  const [name, setName] = useState(me?.name ?? "");
+  const [phone, setPhone] = useState(me?.phone ?? "");
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (saving || !me) return;
+    setError(null);
+    const cleanName = name.trim();
+    const cleanPhone = phone.replace(/[\s-]/g, "");
+    if (!cleanName) {
+      setError("请填写姓名");
+      return;
+    }
+    if (!/^\+?\d{6,20}$/.test(cleanPhone)) {
+      setError("请输入有效的手机号（6-20 位数字）");
+      return;
+    }
+    if (password && password.length < 4) {
+      setError("新密码至少 4 位；留空表示不修改密码");
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload: { name: string; phone: string; password?: string } = { name: cleanName, phone: cleanPhone };
+      if (password) payload.password = password;
+      await updateProfile(payload);
+      toast("个人资料已更新");
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="个人资料"
+      subtitle="修改姓名、手机号或登录密码；手机号同时也是登录账号"
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      footer={
+        <>
+          <Button variant="secondary" size="small" onClick={onClose} disabled={saving}>
+            取消
+          </Button>
+          <Button variant="primary" size="small" type="submit" form="profile-form" disabled={saving}>
+            {saving ? "保存中…" : "保存修改"}
+          </Button>
+        </>
+      }
+    >
+      <form id="profile-form" onSubmit={submit} autoComplete="off">
+        <div className="profile-head">
+          <Avatar user={me} size="lg" />
+          <div>
+            <div className="profile-name">
+              {me?.name}
+              {me?.is_admin ? (
+                <span className="pill pill-accent">
+                  <ShieldCheck size={10} /> 管理员
+                </span>
+              ) : (
+                <span className="pill pill-blue">普通成员</span>
+              )}
+            </div>
+            <div className="profile-sub">
+              {me?.role} · 权限角色由管理员在「成员管理」中调整
+            </div>
+          </div>
+        </div>
+        <div className="form-grid">
+          <Field label="姓名" required>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="姓名" maxLength={40} autoFocus />
+          </Field>
+          <Field label="手机号（登录账号）" required hint="修改后请使用新手机号登录，当前登录状态保持有效">
+            <Input value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d+\-\s]/g, ""))} placeholder="13800000000" inputMode="tel" maxLength={20} />
+          </Field>
+          <Field label="新密码" className="span-2" hint="留空表示不修改密码；如需修改，至少 4 位">
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="留空不修改密码" autoComplete="new-password" maxLength={64} />
+          </Field>
+        </div>
+        {error && (
+          <div className="form-error" role="alert">
+            <AlertCircle size={14} />
+            <span>{error}</span>
+          </div>
+        )}
+      </form>
+    </Modal>
   );
 }

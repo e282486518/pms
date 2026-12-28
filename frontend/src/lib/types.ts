@@ -9,10 +9,12 @@ export type ProjectStatus = "planning" | "active" | "paused" | "done";
 export interface User {
   id: number;
   name: string;
-  email: string;
+  phone: string | null;
   role: string;
   color: string;
   is_ai: boolean;
+  is_admin: boolean;
+  created_at?: string | null;
 }
 
 export interface ProjectBrief {

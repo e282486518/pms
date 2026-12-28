@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import models, schemas
+from ..auth import current_user_id_var
 from ..config import settings
 from ..constants import (
     BUG_SEVERITIES,
@@ -68,7 +69,18 @@ BUG_LOADS = (
 
 
 def get_current_user(db: Session) -> models.User:
-    user = db.scalar(select(models.User).where(models.User.is_current.is_(True)).order_by(models.User.id))
+    """优先返回当前请求上下文的登录成员；系统内部调用（如脚本）回退到首位管理员。"""
+    uid = current_user_id_var.get()
+    if uid is not None:
+        user = db.get(models.User, uid)
+        if user is not None and not user.is_ai:
+            return user
+    admin = db.scalar(
+        select(models.User).where(models.User.is_admin.is_(True), models.User.is_ai.is_(False)).order_by(models.User.id)
+    )
+    if admin is not None:
+        return admin
+    user = db.scalar(select(models.User).where(models.User.is_ai.is_(False)).order_by(models.User.id))
     if user is None:
         user = db.scalar(select(models.User).order_by(models.User.id))
     if user is None:
@@ -108,10 +120,10 @@ def resolve_user(db: Session, value: Any, default: models.User | None = None) ->
         return get_ai_user(db)
     users = list_users(db)
     for u in users:
-        if u.name.lower() == lowered or u.email.lower() == lowered:
+        if u.name.lower() == lowered or (u.phone and u.phone == text):
             return u
     for u in users:
-        if (lowered in u.name.lower() or u.name.lower() in lowered) and len(lowered) >= 1:
+        if not u.is_ai and (lowered in u.name.lower() or u.name.lower() in lowered) and len(lowered) >= 1:
             return u
     raise OpError(f"找不到成员「{text}」，可用成员：{'、'.join(u.name for u in users)}")
 
@@ -591,8 +603,12 @@ def list_tasks(
     if requirement_id:
         conditions.append(models.Task.requirement_id == requirement_id)
     if status:
-        _check_choice(status, TASK_STATUSES, "任务状态")
-        conditions.append(models.Task.status == status)
+        if status == "active":
+            # 看板视图：todo / doing / done，不含已取消
+            conditions.append(models.Task.status != "cancelled")
+        else:
+            _check_choice(status, TASK_STATUSES, "任务状态")
+            conditions.append(models.Task.status == status)
     if priority:
         _check_choice(priority, PRIORITIES, "优先级")
         conditions.append(models.Task.priority == priority)
@@ -1555,9 +1571,10 @@ def list_tokens(db: Session) -> list[models.APIToken]:
     return list(db.scalars(select(models.APIToken).order_by(models.APIToken.id.desc())).all())
 
 
-def create_token(db: Session, name: str) -> tuple[models.APIToken, str]:
+def create_token(db: Session, name: str, created_by_id: int | None = None) -> tuple[models.APIToken, str]:
     raw = "qzp_" + secrets.token_urlsafe(32)
     token = models.APIToken(
+        created_by_id=created_by_id,
         name=name.strip() or "未命名令牌",
         prefix=raw[:10] + "…",
         token_hash=_token_hash(raw),
