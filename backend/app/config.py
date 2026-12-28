@@ -1,0 +1,50 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+PROJECT_DIR = BACKEND_DIR.parent
+DATA_DIR = BACKEND_DIR / "data"
+DEFAULT_SQLITE_URL = f"sqlite:///{(DATA_DIR / 'pms.db').as_posix()}"
+
+
+class Settings(BaseSettings):
+    """应用配置。所有字段都可以通过环境变量或 backend/.env 覆盖。"""
+
+    app_name: str = "轻舟 PMS"
+    app_env: str = "development"
+    app_tz: str = "Asia/Shanghai"
+    database_url: str = DEFAULT_SQLITE_URL
+    cors_origins: str = "*"
+
+    # OpenAI 兼容模型（默认 DeepSeek）。留空则 AI 助手自动使用内置本地模式。
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = 90.0
+
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    @property
+    def resolved_database_url(self) -> str:
+        return self.database_url or DEFAULT_SQLITE_URL
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        if self.cors_origins.strip() == "*":
+            return ["*"]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

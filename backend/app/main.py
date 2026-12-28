@@ -1,0 +1,134 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import PROJECT_DIR, settings
+from .database import init_db
+from .routers import agent, ai, bugs, core, projects, requirements, tasks
+from .seed import seed_if_empty
+from .services.ops import OpError
+
+FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    seed_if_empty()
+    yield
+
+
+DESCRIPTION = """
+轻舟 PMS 是一套面向小团队的轻量项目管理服务，简化自禅道：保留 **个人看板、项目、需求、任务、BUG、AI** 六个模块。
+
+- **AI 友好**：所有能力先有 REST API，再有界面；内置 AI 助手通过工具调用完成需求澄清、任务拆解、任务自动执行。
+- **外部 Agent 接入**：通过 `X-API-Key` 读取任务、认领、提交完成说明，接入指南见 `/api/agent/guide`。
+- **数据层**：默认 SQLite，可通过 `DATABASE_URL` 无缝切换到 MySQL。
+- **在线文档**：Swagger UI 位于 `/docs`，OpenAPI JSON 位于 `/openapi.json`。
+""".strip()
+
+TAGS_METADATA = [
+    {"name": "站点", "description": "当前用户、元数据、个人看板聚合、全局搜索"},
+    {"name": "项目", "description": "项目 CRUD 与进度统计"},
+    {"name": "需求", "description": "需求 CRUD、验收标准、关联任务与评论"},
+    {"name": "任务", "description": "任务 CRUD、状态流转、完成标准、工时与评论"},
+    {"name": "BUG", "description": "缺陷 CRUD、严重程度、复现步骤与解决方案"},
+    {"name": "AI 助手", "description": "会话、SSE 对话、模型设置与 API 令牌"},
+    {"name": "Agent API（外部 AI 接入）", "description": "供外部 AI 读取任务列表、认领、完成任务（X-API-Key）"},
+]
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=f"{settings.app_name} API",
+        description=DESCRIPTION,
+        version="1.0.0",
+        lifespan=lifespan,
+        openapi_tags=TAGS_METADATA,
+        docs_url="/docs",
+        redoc_url=None,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(OpError)
+    async def op_error_handler(_request: Request, exc: OpError):
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+
+    for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router, agent.router):
+        app.include_router(router)
+
+    @app.get("/llms.txt", include_in_schema=False)
+    def llms_txt(request: Request):
+        base = str(request.base_url).rstrip("/")
+        text = f"""# {settings.app_name}
+
+> 轻量、AI 友好的项目管理服务（个人看板 / 项目 / 需求 / 任务 / BUG / AI）。
+
+## 给 AI 助手 / 编程 Agent 的入口
+- Agent 接入指南（Markdown）：{base}/api/agent/guide
+- Agent 能力清单（JSON）：{base}/api/agent/manifest
+- OpenAPI 规范：{base}/openapi.json
+- Swagger 文档：{base}/docs
+- 站点元数据（枚举、中文标签、成员）：{base}/api/meta
+
+## 核心 REST API
+- 个人看板聚合：GET {base}/api/dashboard
+- 项目：GET/POST {base}/api/projects · GET/PATCH/DELETE {base}/api/projects/{{id}}
+- 需求：GET/POST {base}/api/requirements · GET/PATCH/DELETE {base}/api/requirements/{{id}}
+- 任务：GET/POST {base}/api/tasks · GET/PATCH/DELETE {base}/api/tasks/{{id}}
+- BUG：GET/POST {base}/api/bugs · GET/PATCH/DELETE {base}/api/bugs/{{id}}
+- 外部 Agent 任务：GET {base}/api/agent/tasks?assignee=ai&status=todo（请求头 X-API-Key）
+- AI 对话（SSE）：POST {base}/api/ai/chat
+
+## 推荐流程（外部 AI 自动完成任务）
+1. GET /api/agent/tasks?assignee=ai&status=todo
+2. POST /api/agent/tasks/{{id}}/claim
+3. 按 description 与 acceptance_criteria 完成工作
+4. POST /api/agent/tasks/{{id}}/complete，summary 写清产出与验证方式
+"""
+        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
+    if FRONTEND_DIST.exists():
+        assets_dir = FRONTEND_DIST / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def spa_fallback(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
+            if full_path in ("openapi.json", "redoc"):
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
+            candidate = (FRONTEND_DIST / full_path).resolve()
+            try:
+                candidate.relative_to(FRONTEND_DIST.resolve())
+            except ValueError:
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
+            if full_path and candidate.is_file():
+                return FileResponse(candidate)
+            index = FRONTEND_DIST / "index.html"
+            if index.exists():
+                return FileResponse(index)
+            return JSONResponse(status_code=404, content={"detail": "Frontend not built"})
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=False)

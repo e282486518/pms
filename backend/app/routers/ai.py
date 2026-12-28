@@ -1,0 +1,259 @@
+import json
+from collections.abc import AsyncIterator
+
+from fastapi import APIRouter, Depends, Response
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from .. import models, schemas
+from ..database import SessionLocal, get_db
+from ..services import llm_agent, local_agent, ops
+from ..services.llm_agent import test_llm_connection
+from ..utils import utcnow
+
+router = APIRouter(prefix="/api/ai", tags=["AI 助手"])
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _session_out(s: models.AISession) -> schemas.SessionOut:
+    return schemas.SessionOut(
+        id=s.id,
+        title=s.title,
+        created_at=s.created_at,
+        updated_at=s.updated_at,
+        message_count=len(s.messages),
+    )
+
+
+def _get_session(db: Session, session_id: int) -> models.AISession:
+    session = db.scalars(
+        select(models.AISession).options(selectinload(models.AISession.messages)).where(models.AISession.id == session_id)
+    ).first()
+    if session is None:
+        raise ops.OpError(f"会话 #{session_id} 不存在", 404)
+    return session
+
+
+@router.get("/status", response_model=schemas.AIStatusOut, summary="AI 运行状态", description="返回当前是模型模式还是本地模式，以及使用的模型与提供方。")
+def ai_status(db: Session = Depends(get_db)):
+    return ops.ai_status_out(db)
+
+
+@router.get("/sessions", response_model=list[schemas.SessionOut], summary="会话列表")
+def list_sessions(db: Session = Depends(get_db)):
+    sessions = db.scalars(
+        select(models.AISession).options(selectinload(models.AISession.messages)).order_by(models.AISession.updated_at.desc(), models.AISession.id.desc())
+    ).all()
+    return [_session_out(s) for s in sessions]
+
+
+@router.post("/sessions", response_model=schemas.SessionOut, status_code=201, summary="新建会话")
+def create_session(payload: schemas.SessionCreate | None = None, db: Session = Depends(get_db)):
+    session = models.AISession(title=(payload.title if payload and payload.title else "新对话"))
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return _session_out(session)
+
+
+@router.get("/sessions/{session_id}", response_model=schemas.SessionDetail, summary="会话详情（含历史消息）")
+def get_session(session_id: int, db: Session = Depends(get_db)):
+    session = _get_session(db, session_id)
+    return schemas.SessionDetail(
+        id=session.id,
+        title=session.title,
+        created_at=session.created_at,
+        updated_at=session.updated_at,
+        message_count=len(session.messages),
+        messages=[schemas.AIMessageOut.model_validate(m) for m in session.messages],
+    )
+
+
+@router.patch("/sessions/{session_id}", response_model=schemas.SessionOut, summary="重命名会话")
+def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session = Depends(get_db)):
+    session = _get_session(db, session_id)
+    session.title = payload.title.strip() or "新对话"
+    session.updated_at = utcnow()
+    db.commit()
+    return _session_out(session)
+
+
+@router.delete("/sessions/{session_id}", status_code=204, summary="删除会话")
+def delete_session(session_id: int, db: Session = Depends(get_db)):
+    session = _get_session(db, session_id)
+    db.delete(session)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/chat",
+    summary="发起对话（SSE 流式）",
+    description=(
+        "以 Server-Sent Events 返回：session（会话信息）、delta（文本增量）、tool_start / tool_result（工具调用时间线）、"
+        "suggestions（快捷回复建议）、error、done（最终消息已持久化）。"
+        "未配置模型 Key 时自动使用内置本地模式；已配置时使用 OpenAI 兼容模型进行工具调用。"
+    ),
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
+    if payload.session_id is not None:
+        session = _get_session(db, payload.session_id)
+    else:
+        session = models.AISession(title="新对话")
+        db.add(session)
+        db.flush()
+        session = _get_session(db, session.id)
+
+    history = [{"role": m.role, "content": m.content} for m in session.messages if m.content and m.role in ("user", "assistant")]
+    first_user_message = len([m for m in session.messages if m.role == "user"]) == 0
+    if first_user_message or session.title in ("新对话", "", None):
+        title = " ".join(payload.message.strip().split())
+        session.title = (title[:22] + "…") if len(title) > 22 else (title or "新对话")
+
+    user_msg = models.AIMessage(session_id=session.id, role="user", content=payload.message, tool_trace=[], created_at=utcnow())
+    db.add(user_msg)
+    session.updated_at = utcnow()
+    cfg = ops.effective_ai_config(db)
+    if cfg["api_key"]:
+        # 切换到模型模式后清理本地向导状态，避免残留流程影响自由对话
+        session.context = {}
+    db.commit()
+    session_id = session.id
+    session_title = session.title
+    context = payload.context.model_dump() if payload.context else None
+
+    async def event_stream() -> AsyncIterator[str]:
+        stream_db = SessionLocal()
+        text_parts: list[str] = []
+        tool_trace: list[dict] = []
+        error_message: str | None = None
+        try:
+            yield _sse("session", {"session_id": session_id, "title": session_title, "mode": "llm" if cfg["api_key"] else "local"})
+            current_session = _get_session(stream_db, session_id)
+            generator = (
+                llm_agent.run_llm_agent(stream_db, cfg, history, payload.message, context)
+                if cfg["api_key"]
+                else local_agent.run_local_agent(stream_db, current_session, history, payload.message, context)
+            )
+            async for event in generator:
+                name = event.get("event")
+                data = event.get("data") or {}
+                if name == "_context":
+                    current_session.context = data or {}
+                    continue
+                if name == "delta":
+                    text_parts.append(data.get("text", ""))
+                elif name == "tool_start":
+                    tool_trace.append(
+                        {
+                            "id": data.get("id"),
+                            "name": data.get("name"),
+                            "label": data.get("label"),
+                            "arguments": data.get("arguments") or {},
+                            "status": "running",
+                            "summary": "",
+                            "link": None,
+                        }
+                    )
+                elif name == "tool_result":
+                    trace = next((t for t in tool_trace if t["id"] == data.get("id")), None)
+                    if trace is None:
+                        trace = {"id": data.get("id"), "name": data.get("name"), "label": data.get("label"), "arguments": data.get("arguments") or {}}
+                        tool_trace.append(trace)
+                    trace["status"] = "success" if data.get("ok") else "error"
+                    trace["summary"] = data.get("summary", "")
+                    trace["link"] = data.get("link")
+                    if data.get("arguments") is not None:
+                        trace["arguments"] = data.get("arguments")
+                    trace.pop("ok", None)
+                elif name == "error":
+                    error_message = data.get("message") or "AI 服务调用失败"
+                yield _sse(name, data)
+
+            content = "".join(text_parts).strip()
+            if not content:
+                if error_message:
+                    content = f"抱歉，AI 服务暂时不可用：{error_message}"
+                else:
+                    content = "已完成操作，结果已同步到页面。"
+                yield _sse("delta", {"text": content})
+
+            current_session.updated_at = utcnow()
+            if current_session.title in ("新对话", "", None):
+                current_session.title = session_title
+            assistant_msg = models.AIMessage(
+                session_id=session_id,
+                role="assistant",
+                content=content,
+                tool_trace=tool_trace,
+                created_at=utcnow(),
+            )
+            stream_db.add(assistant_msg)
+            stream_db.commit()
+            stream_db.refresh(assistant_msg)
+            done_payload = {
+                "session_id": session_id,
+                "title": current_session.title,
+                "message": schemas.AIMessageOut.model_validate(assistant_msg).model_dump(mode="json"),
+            }
+            yield _sse("done", done_payload)
+        except Exception as exc:  # 流已开始，只能通过 error 事件告知
+            stream_db.rollback()
+            message = f"服务内部错误：{str(exc)[:200]}"
+            yield _sse("error", {"message": message})
+            yield _sse("done", {"session_id": session_id, "title": session_title, "error": True})
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/settings", response_model=schemas.AISettingsOut, summary="读取模型设置", description="API Key 永不回显明文，只返回掩码与来源。")
+def get_ai_settings(db: Session = Depends(get_db)):
+    return ops.ai_settings_out(db)
+
+
+@router.put("/settings", response_model=schemas.AISettingsOut, summary="保存模型设置", description="支持 DeepSeek、OpenAI 及任何 OpenAI 兼容服务；清除 Key 后自动回退本地模式（或环境变量 Key）。")
+def update_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depends(get_db)):
+    return ops.update_ai_settings(db, payload.model_dump(exclude_unset=True))
+
+
+@router.post("/settings/test", summary="测试模型连接", description="使用已保存配置与本次传入的临时配置发起一次最小请求，不保存设置。")
+async def test_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depends(get_db)):
+    cfg = ops.effective_ai_config(db)
+    base_url = (payload.base_url or cfg["base_url"]).strip().rstrip("/")
+    model = (payload.model or cfg["model"]).strip()
+    api_key = (payload.api_key or "").strip() or cfg["api_key"]
+    if not base_url.startswith(("http://", "https://")):
+        return {"ok": False, "message": "Base URL 需以 http:// 或 https:// 开头"}
+    if not api_key:
+        return {"ok": False, "message": "尚未填写 API Key，无法测试连接。"}
+    ok, message = await test_llm_connection({"base_url": base_url, "model": model, "api_key": api_key})
+    return {"ok": ok, "message": message}
+
+
+@router.get("/tokens", response_model=list[schemas.TokenOut], summary="API 令牌列表")
+def list_tokens(db: Session = Depends(get_db)):
+    return [ops.token_out(t) for t in ops.list_tokens(db)]
+
+
+@router.post("/tokens", response_model=schemas.TokenCreated, status_code=201, summary="创建 API 令牌", description="完整令牌只在创建时返回一次，服务端仅保存哈希。")
+def create_token(payload: schemas.TokenCreate, db: Session = Depends(get_db)):
+    token, raw = ops.create_token(db, payload.name)
+    base = ops.token_out(token)
+    return schemas.TokenCreated(**base.model_dump(), token=raw)
+
+
+@router.delete("/tokens/{token_id}", status_code=204, summary="撤销 API 令牌", description="撤销立即生效，旧令牌再次请求 Agent API 将返回 401。")
+def revoke_token(token_id: int, db: Session = Depends(get_db)):
+    ops.revoke_token(db, token_id)
+    return Response(status_code=204)

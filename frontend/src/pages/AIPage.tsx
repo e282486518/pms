@@ -1,0 +1,654 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpRight,
+  Bot,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ListChecks,
+  ListTree,
+  MessageSquareText,
+  MessageSquarePlus,
+  Plus,
+  Settings,
+  Sparkles,
+  Square,
+  SquarePen,
+  Terminal,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import { Button } from "@openuidev/react-ui";
+import { api, streamChat, type StreamEventName } from "../lib/api";
+import { errorMessage, useApp } from "../lib/store";
+import { copyText, fmtDateTime, groupSessions, timeAgo } from "../lib/format";
+import type { AIMessage, AISession, ToolTrace } from "../lib/types";
+import { ApiPanel, SettingsPanel, type LatestToken } from "../components/AiPanels";
+import { Avatar, Markdown, Spinner } from "../components/ui";
+
+type View = "chat" | "settings" | "api";
+
+interface UIMessage extends Omit<AIMessage, "id"> {
+  id: number | string;
+  streaming?: boolean;
+  error?: string;
+}
+
+const STARTERS = [
+  { title: "澄清一个需求", desc: "从一句模糊想法开始，5 个问题变成可执行的需求与验收标准", prompt: "我想做一个团队知识库，支持文档沉淀和 AI 问答", icon: MessageSquareText, tone: "tone-accent" },
+  { title: "拆解需求为任务", desc: "把已有需求拆成 4-7 个可执行、可验收的任务，并关联负责人与工时", prompt: "把需求 #3 拆解为任务", icon: ListTree, tone: "tone-blue" },
+  { title: "读取并自动完成任务", desc: "让 AI 认领「AI 助手」的待办任务，产出内容并写入完成说明", prompt: "读取分配给 AI 的任务并自动完成", icon: Bot, tone: "tone-amber" },
+  { title: "安排今天的工作", desc: "结合到期、逾期与进行中的任务，给出今天的处理顺序", prompt: "今天做什么", icon: CalendarClock, tone: "tone-purple" },
+];
+
+const QUICK_PROMPTS = ["查看我的任务", "列出待澄清需求", "查看未关闭 BUG", "新建任务：整理项目周报，项目：轻舟 PMS，负责人：AI 助手"];
+
+export function AIPage() {
+  const { toast, invalidate, askConfirm, aiStatus, meta } = useApp();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [view, setView] = useState<View>("chat");
+  const [sessions, setSessions] = useState<AISession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<UIMessage[]>([]);
+  const [loadingSession, setLoadingSession] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [input, setInput] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [latestToken, setLatestToken] = useState<LatestToken | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const handledPromptRef = useRef("");
+  const activeSessionRef = useRef<number | null>(null);
+  activeSessionRef.current = activeSessionId;
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      setSessions(await api.ai.sessions());
+    } catch {
+      /* 会话列表加载失败不阻断对话 */
+    }
+  }, []);
+
+  const focusInput = () => window.setTimeout(() => textareaRef.current?.focus(), 50);
+
+  const openSession = useCallback(
+    async (id: number) => {
+      if (abortRef.current) abortRef.current.abort();
+      setView("chat");
+      setLoadingSession(true);
+      setActiveSessionId(id);
+      setSuggestions([]);
+      try {
+        const detail = await api.ai.session(id);
+        setMessages(detail.messages.map((m) => ({ ...m, streaming: false })));
+      } catch (err) {
+        toast(errorMessage(err), "error");
+        setActiveSessionId(null);
+        setMessages([]);
+      } finally {
+        setLoadingSession(false);
+      }
+    },
+    [toast],
+  );
+
+  const newChat = useCallback(() => {
+    if (abortRef.current) abortRef.current.abort();
+    setView("chat");
+    setActiveSessionId(null);
+    setMessages([]);
+    setSuggestions([]);
+    setInput("");
+    setLoadingSession(false);
+    setStreaming(false);
+    focusInput();
+  }, []);
+
+  const sendMessage = async (textArg?: string, options?: { sessionId?: number | null }) => {
+    const text = (textArg ?? input).trim();
+    if (!text || streaming) return;
+    const sid = options?.sessionId === undefined ? activeSessionRef.current : options.sessionId;
+    const isCurrentThread = sid === activeSessionRef.current && options?.sessionId === undefined;
+    const nowIso = new Date().toISOString();
+    const tempUserId = `u_${Date.now()}`;
+    const tempAiId = `a_${Date.now() + 1}`;
+    const userMsg: UIMessage = { id: tempUserId, session_id: sid ?? 0, role: "user", content: text, tool_trace: [], created_at: nowIso, streaming: false };
+    const aiMsg: UIMessage = { id: tempAiId, session_id: sid ?? 0, role: "assistant", content: "", tool_trace: [], created_at: nowIso, streaming: true };
+
+    setMessages((prev) => [...(isCurrentThread ? prev : []), userMsg, aiMsg]);
+    setInput("");
+    setSuggestions([]);
+    setStreaming(true);
+    setView("chat");
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const applyDelta = (chunk: string) => {
+      setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + chunk } : m)));
+    };
+
+    try {
+      await streamChat(
+        { session_id: options?.sessionId === undefined ? (sid ?? undefined) : (options?.sessionId ?? undefined), message: text },
+        (event: StreamEventName, data: Record<string, unknown>) => {
+          if (event === "session") {
+            const newSid = Number(data.session_id);
+            if (Number.isFinite(newSid)) {
+              setActiveSessionId(newSid);
+              activeSessionRef.current = newSid;
+              if (typeof data.title === "string") {
+                const title = data.title;
+                setSessions((prev) => {
+                  if (prev.some((s) => s.id === newSid)) return prev;
+                  return [{ id: newSid, title, created_at: nowIso, updated_at: nowIso, message_count: 0 }, ...prev];
+                });
+              }
+            }
+          } else if (event === "delta") {
+            const chunk = String(data.text ?? "");
+            if (chunk) applyDelta(chunk);
+          } else if (event === "tool_start") {
+            const tr: ToolTrace = {
+              id: String(data.id ?? `t_${Date.now()}`),
+              name: String(data.name ?? ""),
+              label: String(data.label ?? data.name ?? "工具调用"),
+              arguments: (data.arguments as Record<string, unknown>) ?? {},
+              status: "running",
+              summary: "",
+            };
+            setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, tool_trace: [...m.tool_trace, tr] } : m)));
+          } else if (event === "tool_result") {
+            const id = String(data.id ?? "");
+            const ok = Boolean(data.ok);
+            const summary = String(data.summary ?? "");
+            const link = (data.link as string | null | undefined) ?? null;
+            const label = String(data.label ?? data.name ?? "工具调用");
+            const name = String(data.name ?? "");
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== tempAiId) return m;
+                const exists = m.tool_trace.some((t) => t.id === id);
+                const trace = exists
+                  ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: ok ? ("success" as const) : ("error" as const), summary, link } : t))
+                  : [...m.tool_trace, { id, name, label, status: ok ? ("success" as const) : ("error" as const), summary, link }];
+                return { ...m, tool_trace: trace };
+              }),
+            );
+            // 任何写操作完成后刷新页面数据（列表、看板、抽屉等）
+            invalidate();
+          } else if (event === "suggestions") {
+            const items = Array.isArray(data.items) ? (data.items as unknown[]).map(String) : [];
+            setSuggestions(items);
+          } else if (event === "error") {
+            const message = String(data.message ?? "AI 服务暂时不可用");
+            setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, error: message } : m)));
+          } else if (event === "done") {
+            const msg = data.message as AIMessage | undefined;
+            if (msg) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempAiId
+                    ? {
+                        ...msg,
+                        tool_trace: msg.tool_trace && msg.tool_trace.length > 0 ? msg.tool_trace : m.tool_trace,
+                        streaming: false,
+                        error: m.error,
+                      }
+                    : m,
+                ),
+              );
+            }
+          }
+        },
+        controller.signal,
+      );
+    } catch (err) {
+      const message = errorMessage(err);
+      setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, streaming: false, error: message } : m)));
+    } finally {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== tempAiId) return m;
+          const content = m.content || (m.error ? `抱歉，AI 服务暂时不可用：${m.error}` : "（未收到回复，请重试）");
+          return { ...m, content, streaming: false };
+        }),
+      );
+      setStreaming(false);
+      abortRef.current = null;
+      void refreshSessions();
+      invalidate();
+      focusInput();
+    }
+  };
+
+  // 首次进入：加载会话列表；支持 ?session=ID 直接打开历史会话
+  useEffect(() => {
+    void refreshSessions();
+    const sid = searchParams.get("session");
+    if (sid && /^\d+$/.test(sid) && !searchParams.get("prompt")) {
+      void openSession(Number(sid));
+    }
+    return () => {
+      abortRef.current?.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 支持从其他页面通过 ?prompt=...&auto=1 直接发起对话
+  useEffect(() => {
+    const prompt = searchParams.get("prompt");
+    if (!prompt) {
+      handledPromptRef.current = "";
+      return;
+    }
+    const auto = searchParams.get("auto") === "1";
+    const key = `${prompt}|${auto ? "1" : "0"}`;
+    if (handledPromptRef.current === key) return;
+    handledPromptRef.current = key;
+    const next = new URLSearchParams(searchParams);
+    next.delete("prompt");
+    next.delete("auto");
+    next.delete("session");
+    setSearchParams(next, { replace: true });
+    if (auto) {
+      setView("chat");
+      setMessages([]);
+      setSuggestions([]);
+      void sendMessage(prompt, { sessionId: null });
+    } else {
+      setView("chat");
+      setActiveSessionId(null);
+      setMessages([]);
+      setSuggestions([]);
+      setInput(prompt);
+      focusInput();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  // 自动滚动到最新消息
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, suggestions, streaming, loadingSession]);
+
+  // 输入框自适应高度
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+  }, [input]);
+
+  const stop = () => {
+    abortRef.current?.abort();
+  };
+
+  const onComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (!streaming) void sendMessage();
+    }
+  };
+
+  const deleteSession = (s: AISession) => {
+    askConfirm({
+      title: `删除会话「${s.title}」？`,
+      description: "会话中的全部消息与工具调用记录会被删除，且无法恢复。",
+      confirmText: "删除会话",
+      danger: true,
+      onConfirm: async () => {
+        await api.ai.deleteSession(s.id);
+        if (activeSessionRef.current === s.id) {
+          if (abortRef.current) abortRef.current.abort();
+          setActiveSessionId(null);
+          setMessages([]);
+          setSuggestions([]);
+        }
+        await refreshSessions();
+        toast("会话已删除");
+      },
+    });
+  };
+
+  const grouped = useMemo(() => groupSessions(sessions), [sessions]);
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const title = view === "settings" ? "模型设置" : view === "api" ? "API 接入" : activeSession?.title || (messages[0]?.role === "user" ? messages[0].content.slice(0, 22) : "新对话");
+  const me = meta?.current_user;
+
+  return (
+    <div className="page-scroll" style={{ overflow: "hidden", display: "flex" }}>
+      <div className="page page-ai">
+        <div className="ai-shell">
+          {/* 左侧会话栏 */}
+          <aside className="ai-side">
+            <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={newChat} className="ai-side-new">
+              新对话
+            </Button>
+            <div className="ai-side-label">会话记录</div>
+            <div className="ai-sessions">
+              {sessions.length === 0 ? (
+                <div className="ai-side-empty">还没有历史会话。问小舟一个问题开始吧。</div>
+              ) : (
+                grouped.map((g) => (
+                  <div key={g.label}>
+                    <div className="ai-session-group">{g.label}</div>
+                    {g.items.map((s) => (
+                      <div
+                        key={s.id}
+                        className={`ai-session ${activeSessionId === s.id && view === "chat" ? "active" : ""}`}
+                        onClick={() => void openSession(s.id)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void openSession(s.id);
+                        }}
+                        title={`${s.title} · ${timeAgo(s.updated_at)}`}
+                      >
+                        <span className="ai-session-icon">
+                          <MessageSquareText size={13} />
+                        </span>
+                        <span className="ai-session-title">{s.title}</span>
+                        <button
+                          type="button"
+                          className="ai-session-del"
+                          aria-label={`删除会话 ${s.title}`}
+                          title="删除会话"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteSession(s);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="ai-side-foot">
+              <button type="button" className={`ai-side-link ${view === "settings" ? "active" : ""}`} onClick={() => setView("settings")}>
+                <Settings size={15} />
+                模型设置
+                <span className={`ai-side-link-badge ${aiStatus?.mode === "llm" ? "llm" : "local"}`}>{aiStatus?.mode === "llm" ? "已连接" : "本地模式"}</span>
+              </button>
+              <button type="button" className={`ai-side-link ${view === "api" ? "active" : ""}`} onClick={() => setView("api")}>
+                <Terminal size={15} />
+                API 接入
+                <span className="ai-side-link-badge">Agent</span>
+              </button>
+            </div>
+          </aside>
+
+          {/* 右侧主区域 */}
+          <section className="ai-main">
+            <div className="ai-top">
+              <div className="ai-top-left">
+                <span className="ai-avatar">
+                  <Sparkles size={14} />
+                </span>
+                <span className="ai-top-title">{title}</span>
+                {view === "chat" && (
+                  <button type="button" className={`ai-mode-pill ${aiStatus?.mode === "llm" ? "llm" : ""}`} onClick={() => setView("settings")} title="查看或修改模型设置">
+                    <span className="status-dot" />
+                    {aiStatus?.mode === "llm" ? `${aiStatus.model}` : "本地模式"}
+                  </button>
+                )}
+              </div>
+              <div className="ai-top-actions">
+                {view !== "chat" ? (
+                  <Button variant="secondary" size="small" iconLeft={<ArrowLeft size={13} />} onClick={() => setView("chat")}>
+                    返回对话
+                  </Button>
+                ) : (
+                  <>
+                    {activeSession && (
+                      <button type="button" className="icon-btn sm" title="删除当前会话" aria-label="删除当前会话" onClick={() => deleteSession(activeSession)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                    <button type="button" className="icon-btn sm" title="新对话" aria-label="新对话" onClick={newChat}>
+                      <SquarePen size={15} />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {view === "settings" ? (
+              <SettingsPanel onBack={() => setView("chat")} />
+            ) : view === "api" ? (
+              <ApiPanel latestToken={latestToken} setLatestToken={setLatestToken} onBack={() => setView("chat")} />
+            ) : loadingSession ? (
+              <div className="ai-messages">
+                <div style={{ display: "flex", justifyContent: "center", paddingTop: 60, color: "var(--muted)", gap: 8, fontSize: 12.5 }}>
+                  <Spinner size={15} /> 正在加载会话…
+                </div>
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="ai-welcome">
+                <div className="ai-welcome-inner">
+                  <span className="ai-welcome-mark">
+                    <Sparkles size={22} />
+                  </span>
+                  <h2>今天想让小舟帮你做什么？</h2>
+                  <p className="ai-welcome-sub">从一句模糊的想法开始，或者直接把重复的管理动作交给它——查看看板、澄清需求、拆解任务、写入完成说明，都可以在一个对话框里完成。</p>
+                  <div className="ai-starters">
+                    {STARTERS.map((s) => {
+                      const Icon = s.icon;
+                      return (
+                        <button key={s.title} type="button" className="ai-starter" onClick={() => void sendMessage(s.prompt)}>
+                          <span className={`ai-starter-icon ${s.tone}`}>
+                            <Icon size={15} />
+                          </span>
+                          <span className="ai-starter-body">
+                            <span className="ai-starter-title">{s.title}</span>
+                            <span className="ai-starter-desc">{s.desc}</span>
+                          </span>
+                          <ArrowUpRight size={14} className="ai-starter-arrow" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="ai-welcome-prompts">
+                    <span className="ai-welcome-prompts-label">也可以试试</span>
+                    {QUICK_PROMPTS.map((p) => (
+                      <button key={p} type="button" className="ai-suggest-chip muted" onClick={() => void sendMessage(p)}>
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ai-welcome-mode">
+                    <span className={`status-dot ${aiStatus?.mode === "llm" ? "" : "local"}`} />
+                    {aiStatus?.mode === "llm" ? `已连接 ${aiStatus.model}（${aiStatus.provider}），工具调用已开启` : "当前为本地模式，无需 API Key 即可完成查询、澄清、拆解与自动执行"}
+                    <button type="button" className="text-link accent" style={{ marginLeft: 4 }} onClick={() => setView("settings")}>
+                      切换模型
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="ai-messages" ref={scrollRef}>
+                <div className="ai-thread">
+                  {messages.map((m) => (
+                    <MessageItem key={m.id} message={m} me={me} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {view === "chat" && (
+              <div className="ai-composer-wrap">
+                {suggestions.length > 0 && (
+                  <div className="ai-suggest-row">
+                    {suggestions.map((s, i) => (
+                      <button key={s + i} type="button" className={`ai-suggest-chip ${i === 0 ? "" : "muted"}`} onClick={() => void sendMessage(s)} disabled={streaming}>
+                        {i === 0 && <Sparkles size={12} />}
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="ai-composer">
+                  <textarea
+                    ref={textareaRef}
+                    className="ai-textarea"
+                    rows={1}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={onComposerKeyDown}
+                    placeholder={aiStatus?.mode === "llm" ? "描述你的想法或指令，例如：帮我把需求 #3 拆解为任务…" : "输入指令，例如：把需求 #3 拆解为任务 / 查看我的任务 / 帮我澄清一个新需求…"}
+                    aria-label="给 AI 助手的消息"
+                  />
+                  <div className="ai-composer-foot">
+                    <div className="ai-composer-hint">
+                      <kbd>Enter</kbd> 发送
+                      <span className="dot-sep">·</span>
+                      <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行
+                      {streaming && (
+                        <>
+                          <span className="dot-sep">·</span>
+                          <span style={{ color: "var(--accent)" }}>小舟正在处理…</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="ai-composer-actions">
+                      {streaming ? (
+                        <button type="button" className="ai-send stop" onClick={stop} title="停止生成" aria-label="停止生成">
+                          <Square size={13} fill="currentColor" />
+                        </button>
+                      ) : (
+                        <button type="button" className="ai-send" onClick={() => void sendMessage()} disabled={!input.trim()} title="发送（Enter）" aria-label="发送">
+                          <ArrowUp size={17} strokeWidth={2.4} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="ai-composer-note">小舟会通过工具调用读写站点数据，重要变更请核对结果 · 涉及删除时请先确认</div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================== 工具时间线 ============================== */
+
+function ToolTraceBlock({ trace, live }: { trace: ToolTrace[]; live: boolean }) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(live);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (live) setOpen(true);
+  }, [live]);
+
+  if (trace.length === 0) return null;
+  const running = trace.some((t) => t.status === "running");
+  const errorCount = trace.filter((t) => t.status === "error").length;
+  const runningItem = trace.find((t) => t.status === "running");
+  const headText = running ? `正在执行：${runningItem?.label ?? "工具调用"}…` : `执行了 ${trace.length} 个操作${errorCount > 0 ? ` · ${errorCount} 个失败` : ""}`;
+
+  return (
+    <div className={`trace ${open ? "open" : ""}`}>
+      <button type="button" className="trace-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className="trace-head-icon">
+          {running ? <Spinner size={12} /> : errorCount > 0 ? <AlertTriangle size={13} style={{ color: "var(--red)" }} /> : <ListChecks size={14} />}
+        </span>
+        <span className="trace-head-text">{headText}</span>
+        <span className="trace-head-meta">
+          {trace.length} 步 · {open ? "收起" : "展开"}
+        </span>
+        <ChevronDown size={14} className="trace-chevron" />
+      </button>
+      {open && (
+        <div className="trace-items">
+          {trace.map((t, idx) => {
+            const key = `${t.id}-${idx}`;
+            const isExpanded = expanded === key;
+            return (
+              <div key={key} className={`trace-item ${t.status === "running" ? "running" : ""} ${isExpanded ? "expanded" : ""}`} onClick={() => setExpanded(isExpanded ? null : key)} title="点击展开或收起摘要">
+                <span className={`trace-status ${t.status}`}>
+                  {t.status === "running" ? <Spinner size={11} /> : t.status === "success" ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                </span>
+                <span className="trace-label">{t.label}</span>
+                <span className="trace-summary">{t.status === "running" ? "执行中…" : t.summary || (t.status === "error" ? "执行失败" : "已完成")}</span>
+                {t.link && t.status !== "running" && (
+                  <button
+                    type="button"
+                    className="trace-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(t.link!);
+                    }}
+                  >
+                    查看 <ArrowUpRight size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================== 消息 ============================== */
+
+function MessageItem({ message, me }: { message: UIMessage; me: { name: string; color: string; is_ai: boolean } | null | undefined }) {
+  if (message.role === "user") {
+    return (
+      <div className="msg user">
+        <div className="msg-user-bubble">{message.content}</div>
+      </div>
+    );
+  }
+  const hasContent = message.content.trim().length > 0;
+  return (
+    <div className="msg">
+      <span className="msg-avatar">
+        <Sparkles size={13} />
+      </span>
+      <div className="msg-body">
+        <div className="msg-name-row">
+          <span className="msg-name">小舟</span>
+          <span className="msg-time">{message.streaming ? "正在回复…" : fmtDateTime(message.created_at)}</span>
+        </div>
+        <ToolTraceBlock trace={message.tool_trace} live={Boolean(message.streaming)} />
+        {message.error && (
+          <div className="ai-error-box">
+            <AlertTriangle size={13} />
+            <span>{message.error}</span>
+          </div>
+        )}
+        {hasContent ? (
+          <div className={`msg-content ${message.streaming ? "streaming" : ""}`}>
+            <Markdown text={message.content} />
+          </div>
+        ) : message.streaming ? (
+          <div className="thinking-dots" aria-label="小舟正在思考">
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

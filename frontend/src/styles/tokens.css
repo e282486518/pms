@@ -1,0 +1,86 @@
+:root {
+  --font-sans: "Manrope Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+
+  --bg: #f2f1ec;
+  --bg-deep: #eae8e1;
+  --surface: #ffffff;
+  --surface-2: #f8f7f3;
+  --surface-3: #f1efe9;
+  --ink: #1a1d1a;
+  --ink-2: #424841;
+  --muted: #737970;
+  --muted-2: #9a9f97;
+  --line: #e5e2d9;
+  --line-soft: #eeece5;
+  --line-strong: #d6d2c6;
+
+  --accent: #1e5b4a;
+  --accent-600: #17493c;
+  --accent-700: #113b30;
+  --accent-soft: #e6f0ec;
+  --accent-softer: #f1f7f4;
+
+  --amber: #c06a2c;
+  --amber-strong: #b56224;
+  --amber-soft: #fbeee2;
+  --red: #bc453c;
+  --red-soft: #faeae8;
+  --blue: #3c5f8d;
+  --blue-soft: #eaf0f7;
+  --purple: #705492;
+  --purple-soft: #f0eaf5;
+  --green: #2f7555;
+  --green-soft: #e6f2eb;
+
+  --sidebar: #1c211c;
+  --sidebar-2: #252b25;
+  --sidebar-text: #ebede7;
+  --sidebar-muted: rgba(235, 237, 231, 0.56);
+  --sidebar-line: rgba(255, 255, 255, 0.075);
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 11px;
+  --radius-lg: 14px;
+
+  --shadow-xs: 0 1px 2px rgba(24, 28, 24, 0.035);
+  --shadow-sm: 0 2px 8px rgba(24, 28, 24, 0.06), 0 1px 2px rgba(24, 28, 24, 0.04);
+  --shadow-md: 0 10px 30px rgba(24, 28, 24, 0.1);
+  --shadow-lg: 0 24px 70px rgba(20, 24, 20, 0.22);
+
+  --sidebar-w: 208px;
+  --topbar-h: 52px;
+
+  /* OpenUI 主题变量映射 */
+  --openui-background: #f2f1ec;
+  --openui-foreground: #ffffff;
+  --openui-popover-background: #ffffff;
+  --openui-text-neutral-primary: #1a1d1a;
+  --openui-text-neutral-secondary: #737970;
+  --openui-text-brand: #1e5b4a;
+  --openui-interactive-accent-default: #1e5b4a;
+  --openui-interactive-accent-hover: #17493c;
+  --openui-interactive-accent-pressed: #113b30;
+  --openui-interactive-accent-disabled: #a8c0b7;
+  --openui-text-accent-primary: #ffffff;
+  --openui-border-default: #e5e2d9;
+  --openui-border-interactive: #d6d2c6;
+  --openui-radius-s: 6px;
+  --openui-radius-m: 8px;
+  --openui-radius-l: 8px;
+  --openui-radius-xl: 12px;
+}
+
+/* OpenUI 默认样式基于 :root / [data-openui-theme]；这里再次声明，确保覆盖默认调色板 */
+:root,
+[data-openui-theme="light"] {
+  --openui-interactive-accent-default: #1e5b4a;
+  --openui-interactive-accent-hover: #17493c;
+  --openui-interactive-accent-pressed: #113b30;
+  --openui-interactive-accent-disabled: #a8c0b7;
+  --openui-text-brand: #1e5b4a;
+  --openui-text-accent-primary: #ffffff;
+  --openui-background: #f2f1ec;
+  --openui-text-neutral-primary: #1a1d1a;
+  --openui-text-neutral-secondary: #737970;
+}

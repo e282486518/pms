@@ -1,0 +1,402 @@
+/* ============ OpenUI 组件适配：在保持 OpenUI 组件与变量的前提下统一为紧凑设计 ============ */
+
+.openui-button-base {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 620 !important;
+  letter-spacing: 0 !important;
+  gap: 6px !important;
+  box-shadow: none !important;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.openui-button-base svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+.openui-button-base-small {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px !important;
+}
+
+.openui-button-base-extra-small {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11.5px !important;
+  border-radius: 7px !important;
+}
+
+.openui-button-base-large {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 13px !important;
+}
+
+.openui-button-base-primary {
+  background-color: var(--accent) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+.openui-button-base-primary:not(:disabled):hover {
+  background-color: var(--accent-600) !important;
+}
+
+.openui-button-base-primary:not(:disabled):active {
+  background-color: var(--accent-700) !important;
+  transform: translateY(0.5px);
+}
+
+.openui-button-base-primary:disabled {
+  background-color: #a8c0b7 !important;
+  color: #fff !important;
+}
+
+.openui-button-base-secondary {
+  background-color: var(--surface) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line-strong) !important;
+}
+
+.openui-button-base-secondary:not(:disabled):hover {
+  background-color: var(--surface-2) !important;
+  border-color: #c4bfb1 !important;
+}
+
+.openui-button-base-tertiary {
+  color: var(--ink-2) !important;
+}
+
+.openui-button-base-tertiary:not(:disabled):hover {
+  background-color: rgba(26, 29, 26, 0.055) !important;
+  color: var(--ink) !important;
+}
+
+.openui-button-base-destructive-primary {
+  background-color: var(--red) !important;
+  color: #fff !important;
+}
+
+.openui-button-base-destructive-secondary {
+  color: var(--red) !important;
+  border-color: rgba(188, 69, 60, 0.35) !important;
+  background: var(--surface) !important;
+}
+
+.openui-button-base-destructive-secondary:not(:disabled):hover {
+  background: var(--red-soft) !important;
+}
+
+/* Input */
+.openui-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 8px !important;
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  line-height: 1.4 !important;
+  box-shadow: none !important;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.openui-input-small {
+  height: 30px;
+  font-size: 12px !important;
+  padding: 0 9px !important;
+}
+
+.openui-input-large {
+  height: 38px;
+  font-size: 13px !important;
+}
+
+.openui-input::placeholder,
+.openui-textarea::placeholder {
+  color: var(--muted-2) !important;
+}
+
+.openui-input:hover,
+.openui-textarea:hover {
+  border-color: #c7c2b4 !important;
+}
+
+.openui-input:focus,
+.openui-input:focus-visible,
+.openui-textarea:focus,
+.openui-textarea:focus-visible {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(30, 91, 74, 0.12) !important;
+}
+
+.openui-input-error,
+.openui-textarea-error {
+  border-color: var(--red) !important;
+}
+
+/* TextArea */
+.openui-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 8px !important;
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  line-height: 1.65 !important;
+  resize: vertical;
+  box-shadow: none !important;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+/* Select */
+.openui-select-trigger {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 9px 0 10px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 8px !important;
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  gap: 6px;
+  width: 100%;
+  justify-content: space-between;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.openui-select-trigger:hover {
+  border-color: #c7c2b4 !important;
+}
+
+.openui-select-trigger[data-state="open"],
+.openui-select-trigger:focus-visible {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(30, 91, 74, 0.12) !important;
+}
+
+.openui-select-trigger-icon {
+  color: var(--muted) !important;
+  width: 14px !important;
+  height: 14px !important;
+}
+
+.openui-select-content {
+  z-index: 2000 !important;
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--shadow-md) !important;
+  padding: 4px !important;
+  color: var(--ink) !important;
+  font-family: var(--font-sans) !important;
+  min-width: var(--radix-select-trigger-width);
+  max-height: 280px;
+}
+
+.openui-select-item {
+  border-radius: 6px !important;
+  padding: 6px 8px !important;
+  font-size: 12.5px !important;
+  font-family: var(--font-sans) !important;
+  color: var(--ink-2) !important;
+  cursor: pointer;
+  outline: none !important;
+}
+
+.openui-select-item[data-highlighted],
+.openui-select-item:hover {
+  background: var(--surface-3) !important;
+  color: var(--ink) !important;
+}
+
+.openui-select-item[data-state="checked"] {
+  color: var(--accent) !important;
+  font-weight: 650 !important;
+  background: var(--accent-softer) !important;
+}
+
+.openui-select-item-check-icon {
+  color: var(--accent) !important;
+}
+
+.openui-select-viewport {
+  padding: 0 !important;
+}
+
+/* Markdown 渲染（OpenUI MarkDownRenderer） */
+.md-body {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.md-body > *:first-child {
+  margin-top: 0 !important;
+}
+
+.md-body > *:last-child {
+  margin-bottom: 0 !important;
+}
+
+.md-body p {
+  margin: 0 0 8px;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
+  margin: 14px 0 6px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.md-body h1 {
+  font-size: 17px;
+}
+
+.md-body h2 {
+  font-size: 15px;
+}
+
+.md-body h3 {
+  font-size: 13.5px;
+}
+
+.md-body h4 {
+  font-size: 13px;
+}
+
+.md-body ul,
+.md-body ol {
+  margin: 4px 0 9px;
+  padding-left: 18px;
+  list-style: revert;
+}
+
+.md-body li {
+  margin: 2px 0;
+}
+
+.md-body li::marker {
+  color: var(--muted-2);
+}
+
+.md-body strong {
+  font-weight: 680;
+  color: #111511;
+}
+
+.md-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-body code {
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: #2a3b33;
+  word-break: break-all;
+}
+
+.md-body pre {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #1d231f;
+  color: #e8ede7;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.md-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 12px;
+  word-break: normal;
+}
+
+.md-body blockquote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface-2);
+  border-radius: 0 6px 6px 0;
+  color: var(--ink-2);
+}
+
+.md-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0 10px;
+  font-size: 12px;
+  display: block;
+  overflow-x: auto;
+}
+
+.md-body th,
+.md-body td {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-body th {
+  background: var(--surface-2);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.md-body hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 12px 0;
+}
+
+.md-body input[type="checkbox"] {
+  margin: 0 5px 0 0;
+  accent-color: var(--accent);
+  vertical-align: -1px;
+}
+
+/* OpenUI Callout 适配 */
+.openui-callout {
+  border-radius: 9px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  padding: 9px 11px !important;
+}
+
+/* 强制 OpenUI 的 Radix Tooltip / Popover 位于弹层之上 */
+[data-radix-popper-content-wrapper] {
+  z-index: 2500 !important;
+}

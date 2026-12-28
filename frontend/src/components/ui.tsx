@@ -1,0 +1,322 @@
+import { useEffect, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { MarkDownRenderer, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui";
+import remarkGfm from "remark-gfm";
+import { useApp } from "../lib/store";
+import { initials, labelOf } from "../lib/format";
+import type { Meta, ProjectBrief, User } from "../lib/types";
+
+/* ---------------------------------- 头像 ---------------------------------- */
+
+export function Avatar({
+  user,
+  size = "sm",
+  title,
+  className = "",
+}: {
+  user: User | null | undefined;
+  size?: "xs" | "sm" | "md" | "lg";
+  title?: string;
+  className?: string;
+}) {
+  if (!user) {
+    return (
+      <span className={`avatar avatar-${size} ${className}`} style={{ background: "#c9c5b8" }} title="未分配">
+        ?
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`avatar avatar-${size} ${user.is_ai ? "avatar-ai" : ""} ${className}`}
+      style={user.is_ai ? undefined : { background: user.color }}
+      title={title ?? `${user.name}${user.is_ai ? "（AI 执行成员）" : ` · ${user.role}`}`}
+    >
+      {initials(user.name)}
+    </span>
+  );
+}
+
+/* ---------------------------------- 状态 ---------------------------------- */
+
+const STATUS_TONE: Record<string, Record<string, string>> = {
+  task_status: { todo: "pill-gray", doing: "pill-blue", done: "pill-green", cancelled: "pill-gray" },
+  requirement_status: { draft: "pill-gray", clarifying: "pill-amber", confirmed: "pill-blue", in_progress: "pill-purple", done: "pill-green", closed: "pill-gray" },
+  bug_status: { open: "pill-red", confirmed: "pill-amber", resolved: "pill-green", closed: "pill-gray" },
+  project_status: { planning: "pill-blue", active: "pill-green", paused: "pill-amber", done: "pill-gray" },
+  bug_severity: { blocker: "pill-solid-red", critical: "pill-red", major: "pill-amber", minor: "pill-gray" },
+};
+
+export function StatusPill({ group, value, meta }: { group: string; value: string; meta?: Meta | null }) {
+  const ctx = useApp();
+  const m = meta ?? ctx.meta;
+  const tone = STATUS_TONE[group]?.[value] ?? "pill-gray";
+  return (
+    <span className={`pill ${tone}`}>
+      {tone !== "pill-solid-red" && <span className="pill-dot" />}
+      {labelOf(m, group, value)}
+    </span>
+  );
+}
+
+export function PriorityLabel({ priority, meta }: { priority: string; meta?: Meta | null }) {
+  const ctx = useApp();
+  const m = meta ?? ctx.meta;
+  const color = priority === "urgent" ? "var(--red)" : priority === "high" ? "var(--amber-strong)" : priority === "medium" ? "var(--blue)" : "var(--muted-2)";
+  return (
+    <span className="pri">
+      <span className="pri-dot" style={{ background: color }} />
+      {labelOf(m, "priority", priority)}
+    </span>
+  );
+}
+
+export function ProjectTag({ project, showName = false }: { project: ProjectBrief | null | undefined; showName?: boolean }) {
+  if (!project) return <span className="muted">—</span>;
+  return (
+    <span className="project-tag">
+      <span className="project-dot" style={{ background: project.color }} />
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{showName ? project.name : project.key}</span>
+    </span>
+  );
+}
+
+/* ---------------------------------- 表单字段 ---------------------------------- */
+
+export function Field({
+  label,
+  required,
+  hint,
+  error,
+  className = "",
+  children,
+}: {
+  label?: ReactNode;
+  required?: boolean;
+  hint?: ReactNode;
+  error?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`field ${className}`}>
+      {label && (
+        <span className="field-label">
+          {label}
+          {required && <span className="field-req">*</span>}
+        </span>
+      )}
+      {children}
+      {hint && !error && <span className="field-hint">{hint}</span>}
+      {error && <span className="field-error">{error}</span>}
+    </div>
+  );
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export function SelectField({
+  value,
+  onChange,
+  options,
+  placeholder = "请选择",
+  disabled = false,
+  id,
+  className = "",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  placeholder?: string;
+  disabled?: boolean;
+  id?: string;
+  className?: string;
+}) {
+  return (
+    <div className={`select-wrap ${className}`}>
+      <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger id={id} aria-label={placeholder}>
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent position="popper" sideOffset={4}>
+          {options.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value} disabled={opt.disabled}>
+              {opt.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/* ---------------------------------- Markdown ---------------------------------- */
+
+export function Markdown({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <div className={`md-body ${className}`}>
+      <MarkDownRenderer textMarkdown={text} variant="clear" options={{ remarkPlugins: [remarkGfm] }} />
+    </div>
+  );
+}
+
+/* ---------------------------------- 页面通用 ---------------------------------- */
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="empty-state">
+      <div className="empty-state-icon">{icon}</div>
+      <div className="empty-state-title">{title}</div>
+      {description && <div className="empty-state-desc">{description}</div>}
+      {action && <div className="empty-state-action">{action}</div>}
+    </div>
+  );
+}
+
+export function PageLoading({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="page-loading">
+      <div className="skeleton skeleton-line" style={{ width: "32%", height: 18 }} />
+      <div className="skeleton" style={{ height: 86, borderRadius: 11 }} />
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="skeleton" style={{ height: 52, borderRadius: 11, opacity: 1 - i * 0.15 }} />
+      ))}
+    </div>
+  );
+}
+
+export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div className="page-error">
+      <AlertTriangle size={16} />
+      <span style={{ flex: 1 }}>{message}</span>
+      {onRetry && (
+        <button type="button" className="text-link accent" onClick={onRetry}>
+          重试
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Spinner({ size = 14 }: { size?: number }) {
+  return <span className="spinner-dot" style={{ width: size, height: size }} aria-label="加载中" />;
+}
+
+/* ---------------------------------- Modal / Drawer 基础 ---------------------------------- */
+
+function useEscape(onClose: () => void, active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose, active]);
+}
+
+export function Modal({
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  size = "md",
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: "sm" | "md" | "lg";
+}) {
+  useEscape(onClose, true);
+  const sizeClass = size === "sm" ? "modal-sm" : size === "lg" ? "modal-lg" : "";
+  return createPortal(
+    <div
+      className="overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`modal ${sizeClass}`} role="dialog" aria-modal="true">
+        <div className="modal-head">
+          <div style={{ minWidth: 0 }}>
+            <div className="modal-title">{title}</div>
+            {subtitle && <div className="modal-subtitle">{subtitle}</div>}
+          </div>
+          <button type="button" className="icon-btn sm" onClick={onClose} aria-label="关闭">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function DrawerShell({
+  onClose,
+  children,
+  wide = false,
+}: {
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  useEscape(onClose, true);
+  return createPortal(
+    <div
+      className="drawer-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside className={`drawer ${wide ? "drawer-wide" : ""}`} role="dialog" aria-modal="true">
+        {children}
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+export function InfoRow({ icon, children, style }: { icon?: ReactNode; children: ReactNode; style?: CSSProperties }) {
+  return (
+    <span className="detail-meta-item" style={style}>
+      {icon}
+      {children}
+    </span>
+  );
+}
+
+export function ToastIcon({ tone }: { tone: "success" | "error" | "info" }) {
+  if (tone === "error") return <XCircle size={16} />;
+  if (tone === "info") return <Info size={16} />;
+  return <CheckCircle2 size={16} />;
+}
