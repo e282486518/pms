@@ -52,7 +52,7 @@ def seed_database(db) -> None:
         projects[key] = p
         return p
 
-    add_project("pms", "轻舟 PMS 2.0", "QZ", "面向小团队的一体化研发协作平台：把需求、任务、缺陷与 AI 助手放进同一条工作流，让计划与执行保持同步。", "#1F5D4C", "active", "me", -42, 28, 46, 2)
+    add_project("pms", "飞舟 PMS 2.0", "QZ", "面向小团队的一体化研发协作平台：把需求、任务、缺陷与 AI 助手放进同一条工作流，让计划与执行保持同步。", "#1F5D4C", "active", "me", -42, 28, 46, 2)
     add_project("portal", "客户门户小程序", "PORTAL", "让客户自助查看项目进度、在线提交反馈与验收交付物，减少项目群里的重复同步。", "#B7622F", "active", "su", -21, 35, 26, 5)
     add_project("insight", "数据看板重构", "INSIGHT", "重构经营数据看板，统一指标口径，让团队从同一份数据出发做决策。", "#3E5C8A", "planning", "me", 5, 60, 12, 8)
     add_project("web", "官网体验升级", "WEB", "品牌官网 3.0：更清晰的价值表达、更快的首屏加载与更顺滑的移动端阅读体验。", "#7A5A8F", "paused", "tang", -64, 12, 70, 20)
@@ -398,7 +398,7 @@ def seed_database(db) -> None:
         tasks[key] = t
         return t
 
-    # 项目 1：轻舟 PMS
+    # 项目 1：飞舟 PMS
     add_task("t_drag", "pms", "r_drag", "实现任务看板拖拽排序", "doing", "high", "su", 1, 6, 3,
              desc="支持在看板列之间拖拽任务卡片，落点后即时更新状态与计数，并处理接口失败时的回滚。",
              ac="- 拖拽到新列后状态即时更新\n- 列计数与筛选结果同步\n- 请求失败时卡片回滚并提示",

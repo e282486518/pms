@@ -59,7 +59,7 @@ def _resolve_status_filter(status: str) -> tuple[str | None, list[str] | None]:
 
 
 def _guide_text(base_url: str) -> str:
-    return f"""# 轻舟 PMS · Agent 接入指南
+    return f"""# 飞舟 PMS · Agent 接入指南
 
 让外部 AI（如 Claude Code、Cursor、自建 Agent）读取任务列表、认领任务、提交完成说明并推进状态。
 
@@ -152,7 +152,7 @@ curl -s -X POST "{base_url}/api/agent/tasks/12/complete" \\
 ## 4. 给 AI 编程助手的一段提示词
 
 ```
-你正在连接轻舟 PMS 的任务 API。
+你正在连接飞舟 PMS 的任务 API。
 Base URL: {base_url}
 认证方式：请求头 X-API-Key: <在 API 接入页生成的令牌>
 请按以下步骤工作：
@@ -198,7 +198,7 @@ def agent_guide(request: Request):
 def agent_manifest(request: Request):
     base = _base_url(request)
     return {
-        "name": "轻舟 PMS Agent API",
+        "name": "飞舟 PMS Agent API",
         "version": "1.0",
         "description": "读取任务、认领任务、提交完成说明与评论；与站点 REST API、AI 助手共用同一套业务操作。",
         "base_url": base,

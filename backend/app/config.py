@@ -12,7 +12,7 @@ DEFAULT_SQLITE_URL = f"sqlite:///{(DATA_DIR / 'pms.db').as_posix()}"
 class Settings(BaseSettings):
     """应用配置。所有字段都可以通过环境变量或 backend/.env 覆盖。"""
 
-    app_name: str = "轻舟 PMS"
+    app_name: str = "飞舟 PMS"
     app_env: str = "development"
     app_tz: str = "Asia/Shanghai"
     database_url: str = DEFAULT_SQLITE_URL

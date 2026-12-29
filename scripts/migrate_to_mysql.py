@@ -61,7 +61,7 @@ def normalize_sqlite(url: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="迁移轻舟 PMS 数据（SQLite → MySQL）")
+    parser = argparse.ArgumentParser(description="迁移飞舟 PMS 数据（SQLite → MySQL）")
     parser.add_argument("--source", default=os.environ.get("SOURCE_DATABASE_URL", ""), help="源库 URL，默认读取 DATABASE_URL 或 backend/data/pms.db")
     parser.add_argument("--target", default=os.environ.get("TARGET_DATABASE_URL", ""), help="目标库 URL，如 mysql+pymysql://user:pass@host:3306/pms?charset=utf8mb4")
     parser.add_argument("--force", action="store_true", help="目标库已有数据时，先清空再迁移")

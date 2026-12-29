@@ -372,7 +372,7 @@ def test_ai_local_clarify_decompose_and_auto_complete(client):
 
 def test_ai_local_commands_and_existing_requirement_clarify(client):
     # 自然语言新建任务
-    created = _chat(client, "新建任务：整理项目周报，项目：轻舟 PMS，负责人：AI 助手，优先级：高，截止：2026-12-31")
+    created = _chat(client, "新建任务：整理项目周报，项目：飞舟 PMS，负责人：AI 助手，优先级：高，截止：2026-12-31")
     assert not created["errors"]
     assert "整理项目周报" in created["text"]
     found = client.get("/api/tasks", params={"q": "整理项目周报"}).json()["items"]

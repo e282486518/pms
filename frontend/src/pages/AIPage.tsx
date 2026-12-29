@@ -47,7 +47,7 @@ const STARTERS = [
   { title: "安排今天的工作", desc: "结合到期、逾期与进行中的任务，给出今天的处理顺序", prompt: "今天做什么", icon: CalendarClock, tone: "tone-purple" },
 ];
 
-const QUICK_PROMPTS = ["查看我的任务", "列出待澄清需求", "查看未关闭 BUG", "新建任务：整理项目周报，项目：轻舟 PMS，负责人：AI 助手"];
+const QUICK_PROMPTS = ["查看我的任务", "列出待澄清需求", "查看未关闭 BUG", "新建任务：整理项目周报，项目：飞舟 PMS，负责人：AI 助手"];
 
 export function AIPage() {
   const { toast, invalidate, askConfirm, aiStatus, meta, isAdmin } = useApp();

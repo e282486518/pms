@@ -23,7 +23,7 @@ function BootMark() {
   );
 }
 
-function BootScreen({ text = "正在加载轻舟 PMS…" }: { text?: string }) {
+function BootScreen({ text = "正在加载飞舟 PMS…" }: { text?: string }) {
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, background: "var(--bg)" }}>
       <BootMark />

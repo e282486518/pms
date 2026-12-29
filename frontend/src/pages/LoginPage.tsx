@@ -72,7 +72,7 @@ export function LoginPage() {
           </span>
           <div className="brand-text">
             <span className="brand-name" style={{ fontSize: 17 }}>
-              轻舟
+              飞舟
             </span>
             <span className="brand-sub">PMS · 项目管理</span>
           </div>
@@ -107,7 +107,7 @@ export function LoginPage() {
         </div>
 
         <div className="login-aside-foot">
-          <span>轻舟工作区</span>
+          <span>飞舟工作区</span>
           <span className="dot-sep">·</span>
           <span>小团队研发协作</span>
         </div>
@@ -120,12 +120,12 @@ export function LoginPage() {
               <BrandMark size={19} />
             </span>
             <span className="brand-name" style={{ color: "var(--ink)", fontSize: 16 }}>
-              轻舟 PMS
+              飞舟 PMS
             </span>
           </div>
 
           <div className="login-eyebrow">欢迎回来</div>
-          <h2>登录轻舟 PMS</h2>
+          <h2>登录飞舟 PMS</h2>
           <p className="login-sub">使用手机号和密码登录。系统不开放自助注册，账号由管理员在「成员管理」中创建。</p>
 
           <form className="login-form" onSubmit={submit} autoComplete="on">
@@ -200,7 +200,7 @@ export function LoginPage() {
             <div className="login-demo-hint">首次部署的演示账号；管理员登录后可在「成员管理」中修改资料与密码。</div>
           </div>
         </div>
-        <div className="login-foot">© 2026 轻舟 PMS · 小团队研发协作工作台</div>
+        <div className="login-foot">© 2026 飞舟 PMS · 小团队研发协作工作台</div>
       </main>
     </div>
   );

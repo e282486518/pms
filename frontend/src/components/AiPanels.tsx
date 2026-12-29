@@ -443,7 +443,7 @@ export function ApiPanel({ latestToken, setLatestToken, onBack }: { latestToken:
   const promptText = useMemo(
     () =>
       [
-        "你正在连接「轻舟 PMS」的任务 API，请通过它读取任务并自动完成。",
+        "你正在连接「飞舟 PMS」的任务 API，请通过它读取任务并自动完成。",
         `Base URL: ${baseUrl}`,
         `认证方式：请求头 X-API-Key: ${tokenForPrompt}`,
         "",

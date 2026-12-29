@@ -139,15 +139,15 @@ export function Layout() {
             <BrandMark />
           </span>
           <span className="brand-text">
-            <span className="brand-name">轻舟</span>
+            <span className="brand-name">飞舟</span>
             <span className="brand-sub">PMS · 项目管理</span>
           </span>
         </div>
 
         <div className="workspace-chip">
-          <span className="ws-glyph">轻</span>
+          <span className="ws-glyph">飞</span>
           <span className="ws-text">
-            <span className="ws-name">轻舟工作区</span>
+            <span className="ws-name">飞舟工作区</span>
             <span className="ws-sub">{memberCount} 位成员 · 1 个 AI 成员</span>
           </span>
         </div>
@@ -263,7 +263,7 @@ export function Layout() {
       <div className="main-area">
         <header className="topbar">
           <div className="topbar-left">
-            <span>轻舟工作区</span>
+            <span>飞舟工作区</span>
             <span className="topbar-crumb-sep">/</span>
             <span className="topbar-crumb-cur">{label}</span>
           </div>

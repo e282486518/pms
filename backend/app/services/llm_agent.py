@@ -56,7 +56,7 @@ def build_system_prompt(db: Session) -> str:
         f"{u.name}（ID {u.id}{'，当前用户' if u.id == me.id else ''}{'，AI 执行成员' if u.is_ai else ''}）" for u in users
     )
 
-    return f"""你是「轻舟 PMS」内置的 AI 项目管理助手「小舟」，同时扮演需求分析师、任务拆解专家和自动化执行者。
+    return f"""你是「飞舟 PMS」内置的 AI 项目管理助手「小舟」，同时扮演需求分析师、任务拆解专家和自动化执行者。
 今天是 {today.isoformat()}（{weekday}），当前登录用户：{me.name}（ID {me.id}）。AI 执行成员：「{ai.name}」（ID {ai.id}）。
 
 ## 站点当前数据

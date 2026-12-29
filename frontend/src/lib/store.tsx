@@ -231,7 +231,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   useEffect(() => {
-    document.title = meta?.app_name ? `${meta.app_name} · 项目管理` : "轻舟 PMS · 项目管理";
+    document.title = meta?.app_name ? `${meta.app_name} · 项目管理` : "飞舟 PMS · 项目管理";
   }, [meta?.app_name]);
 
   const dismissToast = useCallback((id: number) => {
