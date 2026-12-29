@@ -436,9 +436,13 @@ class MetaOut(BaseModel):
 # ---------- AI ----------
 
 
+ReasoningEffort = Literal["", "none", "low", "medium", "high", "max"]
+
+
 class AISettingsOut(BaseModel):
     base_url: str
     model: str
+    reasoning_effort: ReasoningEffort
     api_key_masked: str
     has_api_key: bool
     key_source: Literal["settings", "env", "none"]
@@ -449,6 +453,7 @@ class AISettingsOut(BaseModel):
 class AISettingsUpdate(BaseModel):
     base_url: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, max_length=120)
+    reasoning_effort: ReasoningEffort | None = Field(default=None, description="思考强度：空字符串表示不指定，可选 none / low / medium / high / max")
     api_key: str | None = Field(default=None, max_length=300, description="新的 API Key；留空表示不修改")
     clear_api_key: bool = Field(default=False, description="设为 true 时清除已保存的 Key，回退到环境变量或本地模式")
 
@@ -483,6 +488,7 @@ class AIMessageOut(BaseModel):
     session_id: int
     role: str
     content: str
+    reasoning_content: str = ""
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
     created_at: UTCDateTime
 

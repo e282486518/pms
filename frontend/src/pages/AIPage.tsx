@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bot,
+  Brain,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -123,7 +124,7 @@ export function AIPage() {
     const tempUserId = `u_${Date.now()}`;
     const tempAiId = `a_${Date.now() + 1}`;
     const userMsg: UIMessage = { id: tempUserId, session_id: sid ?? 0, role: "user", content: text, tool_trace: [], created_at: nowIso, streaming: false };
-    const aiMsg: UIMessage = { id: tempAiId, session_id: sid ?? 0, role: "assistant", content: "", tool_trace: [], created_at: nowIso, streaming: true };
+    const aiMsg: UIMessage = { id: tempAiId, session_id: sid ?? 0, role: "assistant", content: "", reasoning_content: "", tool_trace: [], created_at: nowIso, streaming: true };
 
     setMessages((prev) => [...(isCurrentThread ? prev : []), userMsg, aiMsg]);
     setInput("");
@@ -158,6 +159,13 @@ export function AIPage() {
           } else if (event === "delta") {
             const chunk = String(data.text ?? "");
             if (chunk) applyDelta(chunk);
+          } else if (event === "reasoning_delta") {
+            const chunk = String(data.text ?? "");
+            if (chunk) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === tempAiId ? { ...m, reasoning_content: (m.reasoning_content || "") + chunk } : m)),
+              );
+            }
           } else if (event === "tool_start") {
             const tr: ToolTrace = {
               id: String(data.id ?? `t_${Date.now()}`),
@@ -734,6 +742,33 @@ function ToolTraceBlock({
   );
 }
 
+/* ============================== 思考过程 ============================== */
+
+function ThinkingBlock({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const content = text.trim();
+  if (!content) return null;
+  return (
+    <div className={`thinking-block ${open ? "open" : ""}`}>
+      <button
+        type="button"
+        className="thinking-head"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={open ? "收起思考过程" : "展开思考过程"}
+      >
+        <span className="thinking-head-icon">
+          <Brain size={13} />
+        </span>
+        <span className="thinking-head-text">{live ? "正在思考…" : "思考过程"}</span>
+        <span className="thinking-head-meta">{open ? "收起" : "展开"}</span>
+        <ChevronDown size={14} className="thinking-chevron" />
+      </button>
+      {open && <div className="thinking-body">{content}</div>}
+    </div>
+  );
+}
+
 /* ============================== 消息 ============================== */
 
 function MessageItem({
@@ -753,6 +788,7 @@ function MessageItem({
     );
   }
   const hasContent = message.content.trim().length > 0;
+  const reasoning = (message.reasoning_content || "").trim();
   return (
     <div className="msg">
       <span className="msg-avatar">
@@ -763,6 +799,7 @@ function MessageItem({
           <span className="msg-name">小舟</span>
           <span className="msg-time">{message.streaming ? "正在回复…" : fmtDateTime(message.created_at)}</span>
         </div>
+        <ThinkingBlock text={reasoning} live={Boolean(message.streaming) && !hasContent} />
         <ToolTraceBlock trace={message.tool_trace} live={Boolean(message.streaming)} messageId={message.id} onApproval={onApproval} />
         {message.error && (
           <div className="ai-error-box">
@@ -774,7 +811,7 @@ function MessageItem({
           <div className={`msg-content ${message.streaming ? "streaming" : ""}`}>
             <Markdown text={message.content} />
           </div>
-        ) : message.streaming ? (
+        ) : message.streaming && !reasoning ? (
           <div className="thinking-dots" aria-label="小舟正在思考">
             <span />
             <span />

@@ -212,6 +212,7 @@ class AIMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)  # user / assistant
     content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    reasoning_content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     tool_trace: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
@@ -225,6 +226,8 @@ class AISetting(Base):
     base_url: Mapped[str] = mapped_column(String(300), default="https://api.deepseek.com", nullable=False)
     api_key: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     model: Mapped[str] = mapped_column(String(120), default="deepseek-chat", nullable=False)
+    # 思考强度（reasoning_effort）："" 表示不指定，可选 none / low / medium / high / max
+    reasoning_effort: Mapped[str] = mapped_column(String(20), default="", server_default="", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
 

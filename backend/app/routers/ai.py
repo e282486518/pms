@@ -139,6 +139,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     async def event_stream() -> AsyncIterator[str]:
         stream_db = SessionLocal()
         text_parts: list[str] = []
+        reasoning_parts: list[str] = []
         tool_trace: list[dict] = []
         error_message: str | None = None
         try:
@@ -158,6 +159,8 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
                     continue
                 if name == "delta":
                     text_parts.append(data.get("text", ""))
+                elif name == "reasoning_delta":
+                    reasoning_parts.append(data.get("text", ""))
                 elif name == "tool_start":
                     tool_trace.append(
                         {
@@ -214,6 +217,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
                 session_id=session_id,
                 role="assistant",
                 content=content,
+                reasoning_content="".join(reasoning_parts).strip(),
                 tool_trace=tool_trace,
                 created_at=utcnow(),
             )
@@ -284,11 +288,14 @@ async def test_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depe
     base_url = (payload.base_url or cfg["base_url"]).strip().rstrip("/")
     model = (payload.model or cfg["model"]).strip()
     api_key = (payload.api_key or "").strip() or cfg["api_key"]
+    reasoning_effort = payload.reasoning_effort if payload.reasoning_effort is not None else cfg["reasoning_effort"]
     if not base_url.startswith(("http://", "https://")):
         return {"ok": False, "message": "Base URL 需以 http:// 或 https:// 开头"}
     if not api_key:
         return {"ok": False, "message": "尚未填写 API Key，无法测试连接。"}
-    ok, message = await test_llm_connection({"base_url": base_url, "model": model, "api_key": api_key})
+    ok, message = await test_llm_connection(
+        {"base_url": base_url, "model": model, "api_key": api_key, "reasoning_effort": reasoning_effort}
+    )
     return {"ok": ok, "message": message}
 
 

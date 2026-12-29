@@ -141,7 +141,7 @@ def _overview_data(db: Session) -> dict:
     projects = ops.list_projects(db)
     return {
         "today": today.isoformat(),
-        "current_user": ser.user_out(me).model_dump(),
+        "current_user": ser.user_out(me).model_dump(mode="json"),
         "stats": {
             "active_projects": len([p for p in projects if p.status == "active"]),
             "my_todo": len([t for t in my_active if t.status == "todo"]),

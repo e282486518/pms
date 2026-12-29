@@ -19,7 +19,6 @@ from . import approvals, ops
 from . import serializers as ser
 from .ai_tools import TOOLS, describe_action, execute_tool, requires_approval, tool_label
 
-MAX_STEPS = 8
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
 
@@ -132,6 +131,20 @@ def _describe_context(db: Session, context: dict[str, Any] | None) -> str:
     return ""
 
 
+def _reasoning_text(delta: Any) -> str:
+    """兼容各提供方的思考内容字段（reasoning_content / reasoning）。"""
+    if delta is None:
+        return ""
+    value = getattr(delta, "reasoning_content", None)
+    if not value:
+        extra = getattr(delta, "model_extra", None)
+        if isinstance(extra, dict):
+            value = extra.get("reasoning_content") or extra.get("reasoning")
+    if not value:
+        value = getattr(delta, "reasoning", None)
+    return value if isinstance(value, str) else ""
+
+
 def _history_messages(history: list[dict[str, str]]) -> list[dict[str, str]]:
     messages: list[dict[str, str]] = []
     for item in history[-16:]:
@@ -161,16 +174,22 @@ async def run_llm_agent(
     messages.append({"role": "user", "content": user_text})
 
     emitted_text = False
+    reasoning_effort = (cfg.get("reasoning_effort") or "").strip()
     try:
-        for step in range(MAX_STEPS):
-            stream = await client.chat.completions.create(
-                model=cfg["model"],
-                messages=messages,
-                tools=TOOLS,
-                tool_choice="auto",
-                stream=True,
-                temperature=0.3,
-            )
+        for step in range(settings.llm_max_steps):
+            request_kwargs: dict[str, Any] = {
+                "model": cfg["model"],
+                "messages": messages,
+                "tools": TOOLS,
+                "tool_choice": "auto",
+                "stream": True,
+            }
+            if reasoning_effort:
+                # 将思考强度应用到模型对话请求；推理模型通常不支持自定义 temperature
+                request_kwargs["reasoning_effort"] = reasoning_effort
+            else:
+                request_kwargs["temperature"] = 0.3
+            stream = await client.chat.completions.create(**request_kwargs)
             step_parts: list[str] = []
             tool_acc: dict[int, dict[str, str]] = {}
             async for chunk in stream:
@@ -178,6 +197,10 @@ async def run_llm_agent(
                     continue
                 choice = chunk.choices[0]
                 delta = choice.delta
+                if delta is not None:
+                    reasoning_text = _reasoning_text(delta)
+                    if reasoning_text:
+                        yield {"event": "reasoning_delta", "data": {"text": reasoning_text}}
                 if delta is not None and delta.content:
                     text = delta.content
                     step_parts.append(text)
@@ -270,7 +293,7 @@ async def run_llm_agent(
                     {
                         "role": "tool",
                         "tool_call_id": call_id,
-                        "content": json.dumps(result, ensure_ascii=False)[:12000],
+                        "content": json.dumps(result, ensure_ascii=False, default=str)[:12000],
                     }
                 )
             if approval_paused:
@@ -287,13 +310,18 @@ async def run_llm_agent(
 async def test_llm_connection(cfg: dict[str, Any]) -> tuple[bool, str]:
     started = time.perf_counter()
     client = AsyncOpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], timeout=25, max_retries=0)
+    reasoning_effort = (cfg.get("reasoning_effort") or "").strip()
+    request_kwargs: dict[str, Any] = {
+        "model": cfg["model"],
+        "messages": [{"role": "user", "content": "请只回复四个字：连接成功"}],
+        "max_tokens": 16,
+    }
+    if reasoning_effort:
+        request_kwargs["reasoning_effort"] = reasoning_effort
+    else:
+        request_kwargs["temperature"] = 0
     try:
-        resp = await client.chat.completions.create(
-            model=cfg["model"],
-            messages=[{"role": "user", "content": "请只回复四个字：连接成功"}],
-            max_tokens=16,
-            temperature=0,
-        )
+        resp = await client.chat.completions.create(**request_kwargs)
         latency = int((time.perf_counter() - started) * 1000)
         content = ""
         if resp.choices:

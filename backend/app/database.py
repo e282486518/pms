@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -56,8 +56,23 @@ def init_db() -> None:
     from . import models  # noqa: F401  确保模型已注册
 
     Base.metadata.create_all(bind=engine)
-    # 旧版演示库（email / is_current 结构）无法直接升级，给出明确指引
     insp = inspect(engine)
+    # 为已有库补充新增列（create_all 不会修改已存在的表）
+    if insp.has_table("ai_settings"):
+        cols = {c["name"] for c in insp.get_columns("ai_settings")}
+        if "reasoning_effort" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE ai_settings ADD COLUMN reasoning_effort VARCHAR(20) NOT NULL DEFAULT ''"))
+    if insp.has_table("ai_messages"):
+        cols = {c["name"] for c in insp.get_columns("ai_messages")}
+        if "reasoning_content" not in cols:
+            with engine.begin() as conn:
+                if engine.dialect.name == "mysql":
+                    conn.execute(text("ALTER TABLE ai_messages ADD COLUMN reasoning_content LONGTEXT NULL"))
+                    conn.execute(text("UPDATE ai_messages SET reasoning_content = '' WHERE reasoning_content IS NULL"))
+                else:
+                    conn.execute(text("ALTER TABLE ai_messages ADD COLUMN reasoning_content TEXT NOT NULL DEFAULT ''"))
+    # 旧版演示库（email / is_current 结构）无法直接升级，给出明确指引
     if insp.has_table("users"):
         cols = {c["name"] for c in insp.get_columns("users")}
         if "phone" not in cols or "is_admin" not in cols:

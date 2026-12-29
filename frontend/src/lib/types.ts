@@ -232,9 +232,12 @@ export interface AIStatus {
   label: string;
 }
 
+export type ReasoningEffort = "" | "none" | "low" | "medium" | "high" | "max";
+
 export interface AISettings {
   base_url: string;
   model: string;
+  reasoning_effort: ReasoningEffort;
   api_key_masked: string;
   has_api_key: boolean;
   key_source: "settings" | "env" | "none";
@@ -266,6 +269,7 @@ export interface AIMessage {
   session_id: number;
   role: "user" | "assistant";
   content: string;
+  reasoning_content?: string;
   tool_trace: ToolTrace[];
   created_at: string;
 }

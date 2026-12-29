@@ -280,9 +280,9 @@ export const api = {
   ai: {
     status: () => request<AIStatus>("/api/ai/status"),
     settings: () => request<AISettings>("/api/ai/settings"),
-    saveSettings: (data: { base_url?: string; model?: string; api_key?: string; clear_api_key?: boolean }) =>
+    saveSettings: (data: { base_url?: string; model?: string; reasoning_effort?: string; api_key?: string; clear_api_key?: boolean }) =>
       request<AISettings>("/api/ai/settings", { method: "PUT", body: JSON.stringify(data) }),
-    testSettings: (data: { base_url?: string; model?: string; api_key?: string }) =>
+    testSettings: (data: { base_url?: string; model?: string; reasoning_effort?: string; api_key?: string }) =>
       request<{ ok: boolean; message: string }>("/api/ai/settings/test", { method: "POST", body: JSON.stringify(data) }),
     sessions: () => request<AISession[]>("/api/ai/sessions"),
     createSession: (title = "新对话") => request<AISession>("/api/ai/sessions", { method: "POST", body: JSON.stringify({ title }) }),
@@ -299,7 +299,7 @@ export const api = {
   },
 };
 
-export type StreamEventName = "session" | "delta" | "tool_start" | "tool_result" | "approval_required" | "suggestions" | "error" | "done";
+export type StreamEventName = "session" | "delta" | "reasoning_delta" | "tool_start" | "tool_result" | "approval_required" | "suggestions" | "error" | "done";
 
 export async function streamChat(
   payload: { session_id?: number | null; message: string; context?: { entity_type?: string; entity_id?: number } },

@@ -34,6 +34,17 @@ const PRESETS = [
   { key: "custom", label: "自定义", base_url: "", model: "" },
 ];
 
+const REASONING_EFFORT_OPTIONS = [
+  { value: "default", label: "默认（由模型决定）" },
+  { value: "none", label: "关闭 · 不思考" },
+  { value: "low", label: "低 · 更快" },
+  { value: "medium", label: "中 · 均衡" },
+  { value: "high", label: "高 · 更深入" },
+  { value: "max", label: "最高 · 最深入" },
+];
+
+const REASONING_EFFORT_LABELS: Record<string, string> = { none: "关闭", low: "低", medium: "中", high: "高", max: "最高" };
+
 function detectPreset(baseUrl: string, model: string): string {
   const normalized = baseUrl.trim().replace(/\/+$/, "").toLowerCase();
   for (const p of PRESETS) {
@@ -52,6 +63,7 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [preset, setPreset] = useState("deepseek");
   const [saving, setSaving] = useState(false);
@@ -63,6 +75,7 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
     setSaved(s);
     setBaseUrl(s.base_url);
     setModel(s.model);
+    setReasoningEffort(s.reasoning_effort || "");
     setPreset(detectPreset(s.base_url, s.model));
     setApiKey("");
   };
@@ -110,11 +123,16 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
     setSaving(true);
     setResult(null);
     try {
-      const payload: { base_url: string; model: string; api_key?: string } = { base_url: baseUrl.trim().replace(/\/+$/, ""), model: model.trim() };
+      const payload: { base_url: string; model: string; reasoning_effort: string; api_key?: string } = {
+        base_url: baseUrl.trim().replace(/\/+$/, ""),
+        model: model.trim(),
+        reasoning_effort: reasoningEffort,
+      };
       if (apiKey.trim()) payload.api_key = apiKey.trim();
       const res = await api.ai.saveSettings(payload);
       applySaved(res);
-      setResult({ ok: true, message: res.mode === "llm" ? `设置已保存，当前使用 ${res.model} · ${res.provider_label}。` : "设置已保存，当前为本地模式；填写 API Key 后即可启用模型。" });
+      const effortText = res.reasoning_effort ? ` · 思考强度 ${REASONING_EFFORT_LABELS[res.reasoning_effort] ?? res.reasoning_effort}` : "";
+      setResult({ ok: true, message: res.mode === "llm" ? `设置已保存，当前使用 ${res.model} · ${res.provider_label}${effortText}。` : "设置已保存，当前为本地模式；填写 API Key 后即可启用模型。" });
       toast("模型设置已保存");
       await refreshAiStatus();
     } catch (err) {
@@ -137,7 +155,7 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
     setTesting(true);
     setResult(null);
     try {
-      const res = await api.ai.testSettings({ base_url: baseUrl.trim().replace(/\/+$/, ""), model: model.trim(), api_key: apiKey.trim() || undefined });
+      const res = await api.ai.testSettings({ base_url: baseUrl.trim().replace(/\/+$/, ""), model: model.trim(), reasoning_effort: reasoningEffort, api_key: apiKey.trim() || undefined });
       setResult({ ok: res.ok, message: res.message });
     } catch (err) {
       setResult({ ok: false, message: errorMessage(err) });
@@ -215,7 +233,9 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
               {saved.mode === "llm" && <span className="pill pill-green" style={{ marginLeft: 8 }}><span className="pill-dot" /> 已连接</span>}
             </div>
             <div className="ai-status-card-sub">
-              {saved.mode === "llm" ? `${saved.model} · ${saved.provider_label} · Key ${saved.api_key_masked}（${sourceLabel}）` : "无需 API Key，支持结构化查询、新建、需求澄清、任务拆解与自动完成任务；配置 Key 后可开放式对话。"}
+              {saved.mode === "llm"
+                ? `${saved.model} · ${saved.provider_label}${saved.reasoning_effort ? ` · 思考强度 ${REASONING_EFFORT_LABELS[saved.reasoning_effort] ?? saved.reasoning_effort}` : ""} · Key ${saved.api_key_masked}（${sourceLabel}）`
+                : "无需 API Key，支持结构化查询、新建、需求澄清、任务拆解与自动完成任务；配置 Key 后可开放式对话。"}
             </div>
           </div>
         </div>
@@ -243,6 +263,15 @@ export function SettingsPanel({ onBack }: { onBack: () => void }) {
               <span className="field-hint">如 deepseek-chat、gpt-4o-mini、qwen-plus。</span>
             </div>
             <div className="field">
+              <span className="field-label">思考强度</span>
+              <SelectField
+                value={reasoningEffort || "default"}
+                onChange={(v) => setReasoningEffort(v === "default" ? "" : v)}
+                options={REASONING_EFFORT_OPTIONS}
+              />
+              <span className="field-hint">以 reasoning_effort 应用到模型对话请求，控制推理深度与思考开关；各提供方支持的档位不同（如 DeepSeek、通义千问、OpenAI 推理模型），默认不指定、由模型决定。</span>
+            </div>
+            <div className="field span-2">
               <span className="field-label">API Key</span>
               <Input
                 type="password"

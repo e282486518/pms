@@ -1,6 +1,8 @@
 """站点枚举与中文标签。机器可读的完整定义见 GET /api/meta。"""
 
 PRIORITIES = ["urgent", "high", "medium", "low"]
+# 思考强度（reasoning_effort）：空字符串表示不指定，由模型自行决定
+REASONING_EFFORTS = ["", "none", "low", "medium", "high", "max"]
 REQUIREMENT_STATUSES = ["draft", "clarifying", "confirmed", "in_progress", "done", "closed"]
 REQUIREMENT_CATEGORIES = ["feature", "improvement", "research", "other"]
 TASK_STATUSES = ["todo", "doing", "done", "cancelled"]

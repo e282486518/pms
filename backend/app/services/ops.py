@@ -22,6 +22,7 @@ from ..constants import (
     PRIORITIES,
     PROJECT_COLORS,
     PROJECT_STATUSES,
+    REASONING_EFFORTS,
     REQUIREMENT_CATEGORIES,
     REQUIREMENT_STATUSES,
     TASK_STATUSES,
@@ -1469,7 +1470,13 @@ def get_meta(db: Session) -> schemas.MetaOut:
 def get_ai_setting_row(db: Session) -> models.AISetting:
     row = db.get(models.AISetting, 1)
     if row is None:
-        row = models.AISetting(id=1, base_url=settings.llm_base_url, model=settings.llm_model, api_key="")
+        row = models.AISetting(
+            id=1,
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+            reasoning_effort=settings.llm_reasoning_effort,
+            api_key="",
+        )
         db.add(row)
         _commit(db)
         db.refresh(row)
@@ -1486,7 +1493,10 @@ def effective_ai_config(db: Session) -> dict[str, Any]:
         key, source = "", "none"
     base_url = (row.base_url or settings.llm_base_url).strip()
     model = (row.model or settings.llm_model).strip()
-    return {"base_url": base_url, "model": model, "api_key": key, "key_source": source}
+    effort = (row.reasoning_effort or settings.llm_reasoning_effort or "").strip().lower()
+    if effort not in REASONING_EFFORTS:
+        effort = ""
+    return {"base_url": base_url, "model": model, "reasoning_effort": effort, "api_key": key, "key_source": source}
 
 
 def mask_key(key: str) -> str:
@@ -1517,6 +1527,7 @@ def ai_settings_out(db: Session) -> schemas.AISettingsOut:
     return schemas.AISettingsOut(
         base_url=cfg["base_url"],
         model=cfg["model"],
+        reasoning_effort=cfg["reasoning_effort"],
         api_key_masked=mask_key(cfg["api_key"]),
         has_api_key=bool(cfg["api_key"]),
         key_source=cfg["key_source"],
@@ -1544,6 +1555,11 @@ def update_ai_settings(db: Session, data: dict[str, Any]) -> schemas.AISettingsO
         row.base_url = base_url
     if data.get("model"):
         row.model = data["model"].strip()
+    if "reasoning_effort" in data:
+        effort = (data.get("reasoning_effort") or "").strip().lower()
+        if effort not in REASONING_EFFORTS:
+            raise OpError("思考强度取值无效，可选：默认、none、low、medium、high、max")
+        row.reasoning_effort = effort
     if data.get("clear_api_key"):
         row.api_key = ""
     elif data.get("api_key"):
