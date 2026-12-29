@@ -213,6 +213,13 @@ export interface UserQuery {
   offset?: number;
 }
 
+export interface ApprovalResult {
+  ok: boolean;
+  status: "success" | "error" | "cancelled";
+  summary: string;
+  link?: string | null;
+}
+
 export const api = {
   meta: () => request<Meta>("/api/meta"),
   dashboard: () => request<DashboardData>("/api/dashboard"),
@@ -285,10 +292,14 @@ export const api = {
     tokens: () => request<APIToken[]>("/api/ai/tokens"),
     createToken: (name: string) => request<APITokenCreated>("/api/ai/tokens", { method: "POST", body: JSON.stringify({ name }) }),
     revokeToken: (id: number) => request<void>(`/api/ai/tokens/${id}`, { method: "DELETE" }),
+    approveApproval: (sessionId: number, approvalId: string) =>
+      request<ApprovalResult>(`/api/ai/approvals/${approvalId}/approve`, { method: "POST", body: JSON.stringify({ session_id: sessionId }) }),
+    rejectApproval: (sessionId: number, approvalId: string) =>
+      request<ApprovalResult>(`/api/ai/approvals/${approvalId}/reject`, { method: "POST", body: JSON.stringify({ session_id: sessionId }) }),
   },
 };
 
-export type StreamEventName = "session" | "delta" | "tool_start" | "tool_result" | "suggestions" | "error" | "done";
+export type StreamEventName = "session" | "delta" | "tool_start" | "tool_result" | "approval_required" | "suggestions" | "error" | "done";
 
 export async function streamChat(
   payload: { session_id?: number | null; message: string; context?: { entity_type?: string; entity_id?: number } },

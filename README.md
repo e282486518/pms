@@ -167,6 +167,12 @@ python -m app.seed --reset
 
 工具执行器会解析项目名 / 标识 / ID、负责人姓名 / `me` / `ai`、中文日期等自然引用，并在参数不合法时返回可读错误。`complete_task` 与 `decompose_requirement` 等关键工具会一次写入完成说明、工时、评论与动态。
 
+### 工具审批与事务安全
+
+- **人工审批**：`delete_project`、`delete_requirement`、`delete_task`、`delete_bug` 与 `decompose_requirement` 属于高风险操作。模型模式调用时不会立即执行，而是发出 `approval_required` SSE 事件并在消息内渲染审批卡片；用户点击「确认执行」后由 `POST /api/ai/approvals/{approval_id}/approve` 执行，点击「取消」则调用 `.../reject` 作废。待审批动作（含服务端保存的真实参数，30 分钟过期）存放在 `ai_sessions.context.pending_approvals`，不新增数据表；前端只回传 `approval_id` 与 `session_id`。本地模式保留「预览草稿 → 回复生成任务」的确认流程。
+- **只读守卫**：AI 读工具（`get_overview`、`list_*`、`get_*`）在只读会话中执行，SQLAlchemy `before_flush` 会拦截任何写入并抛出 `ReadOnlyViolation`。
+- **单工具事务**：AI 写工具通过 `defer_commit` 把 `ops` 层的多次提交合并为一次事务，工具异常或返回 `ok=false` 时整体回滚；`decompose_requirement` 的单项失败用 SAVEPOINT 隔离，其余成功项仍提交。
+
 ### 典型对话（本地模式同样可用）
 
 ```text
@@ -200,6 +206,7 @@ python -m app.seed --reset
 | `session` | 会话 ID、标题与当前模式 |
 | `delta` | 助手文本增量（Markdown） |
 | `tool_start` / `tool_result` | 工具调用开始与结束（名称、中文标签、参数、是否成功、摘要、跳转链接） |
+| `approval_required` | 高风险工具需要人工确认（`approval_id`、工具名、参数与影响预览），前端渲染「确认执行 / 取消」审批卡片 |
 | `suggestions` | 快捷回复建议（如「生成任务」「开始执行」） |
 | `error` | 可读错误信息（鉴权 / 连接 / 超时 / 模型返回错误等） |
 | `done` | 已持久化的最终消息（含工具时间线）与会话信息 |
@@ -429,10 +436,11 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 14 passed：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 17 passed：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
-#            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享
+#            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
+#            AI 工具审批、只读守卫与事务回滚 / 审批卡片 approve 与 reject 接口
 
 # 前端类型检查与构建
 cd frontend
@@ -464,6 +472,7 @@ npm run build
 - 列表分页由后端 `limit/offset` 驱动，前端默认每页 20 条、可选 20 / 50 / 100；项目详情内的需求 / 任务 / BUG 列表使用同样的分页控件与默认值。
 - 本地模式是确定性的规则向导，不追求开放式闲聊；需要自由对话时由管理员配置任意 OpenAI 兼容模型即可，所有成员共用。
 - 模型配置为实例级全局配置（单行 `ai_settings` + 环境变量兜底），不是成员级个人配置。
+- AI 工具层已补充人工审批（删除与批量拆解）与「读工具只读会话 + 写工具单工具事务回滚」；审批状态复用 `ai_sessions.context`，未引入独立审批表与数据库只读账号。若后续面向更大范围或更高风险的数据操作，可进一步扩展为数据库级只读连接与可配置审批策略。
 
 **后续可演进方向：**
 

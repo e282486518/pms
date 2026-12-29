@@ -1498,7 +1498,7 @@ async def _handle_await_decompose(db: Session, text: str, ctx: dict[str, Any], s
     draft = ctx.get("draft_tasks") or _draft_tasks_for_requirement(req)
     args = {"requirement_id": req.id, "tasks": draft}
     yield {"event": "tool_start", "data": {"id": "local_decompose", "name": "decompose_requirement", "label": "拆解需求为任务", "arguments": {"requirement_id": req.id, "tasks": draft}}}
-    result = execute_tool(db, "decompose_requirement", args)
+    result = execute_tool(db, "decompose_requirement", args, approved=True)
     yield {"event": "tool_result", "data": {"id": "local_decompose", "name": "decompose_requirement", "label": "拆解需求为任务", "ok": result.get("ok"), "summary": result.get("summary"), "link": result.get("link"), "arguments": {"requirement_id": req.id}}}
     if not result.get("ok"):
         async for ev in _stream(f"任务创建失败：{result.get('summary')}\n\n可以调整后再回复「生成任务」重试，或回复「取消」结束。"):

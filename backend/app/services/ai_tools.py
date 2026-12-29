@@ -22,8 +22,37 @@ from ..constants import (
     TASK_STATUSES,
 )
 from ..utils import local_today
-from . import ops
+from . import ops, tx
 from . import serializers as ser
+from .tx import ReadOnlyViolation, read_only, transaction
+
+READ_TOOLS = frozenset(
+    {
+        "get_overview",
+        "list_members",
+        "list_projects",
+        "list_requirements",
+        "get_requirement",
+        "list_tasks",
+        "get_task",
+        "list_bugs",
+        "get_bug",
+    }
+)
+
+APPROVAL_REQUIRED_TOOLS = frozenset(
+    {
+        "delete_project",
+        "delete_requirement",
+        "delete_task",
+        "delete_bug",
+        "decompose_requirement",
+    }
+)
+
+
+def requires_approval(name: str) -> bool:
+    return name in APPROVAL_REQUIRED_TOOLS
 
 
 def _nullable(value: Any) -> Any:
@@ -148,7 +177,81 @@ def _overview_data(db: Session) -> dict:
     }
 
 
-def execute_tool(db: Session, name: str, args: dict[str, Any] | None = None) -> dict:
+def describe_action(db: Session, name: str, args: dict[str, Any]) -> str:
+    """生成高风险操作的影响预览，用于审批卡片展示。解析失败时回退为参数摘要。"""
+    try:
+        if name == "delete_project":
+            project = _project_ref(db, args.get("project_id"))
+            return (
+                f"将删除项目 PRJ-{project.id}「{project.name}」，并级联删除其下 "
+                f"{len(project.requirements)} 条需求、{len(project.tasks)} 个任务、{len(project.bugs)} 个 BUG，且不可恢复。"
+            )
+        if name == "delete_requirement":
+            req = ops.get_requirement(db, int(args.get("requirement_id")))
+            return f"将删除需求 REQ-{req.id}「{req.title}」，{len(req.tasks)} 个关联任务将保留但解除关联。"
+        if name == "delete_task":
+            task = ops.get_task(db, int(args.get("task_id")))
+            return f"将删除任务 TASK-{task.id}「{task.title}」，且不可恢复。"
+        if name == "delete_bug":
+            bug = ops.get_bug(db, int(args.get("bug_id")))
+            return f"将删除 BUG BUG-{bug.id}「{bug.title}」，且不可恢复。"
+        if name == "decompose_requirement":
+            req = ops.get_requirement(db, int(args.get("requirement_id")))
+            raw_tasks = args.get("tasks") or []
+            titles = [str(item.get("title") or "").strip() for item in raw_tasks if isinstance(item, dict)]
+            titles = [t for t in titles if t]
+            preview = "、".join(titles[:6]) + (" 等" if len(titles) > 6 else "")
+            return f"将为需求 REQ-{req.id}「{req.title}」一次性创建 {len(raw_tasks)} 个任务" + (f"：{preview}" if preview else "")
+    except Exception:
+        pass
+    raw = json.dumps(args or {}, ensure_ascii=False)
+    return f"将执行「{tool_label(name)}」，参数：{raw[:200]}"
+
+
+class _Rollback(Exception):
+    """内部哨兵：业务失败时让外层单工具事务回滚。"""
+
+    def __init__(self, result: dict[str, Any]):
+        super().__init__("rollback")
+        self.result = result
+
+
+def execute_tool(db: Session, name: str, args: dict[str, Any] | None = None, *, approved: bool = False) -> dict:
+    """AI 工具统一入口：读工具走只读会话，写工具走单工具事务，高风险工具需人工审批。"""
+    args = args or {}
+    if name not in TOOL_MAP:
+        return _err(f"未知工具：{name}")
+    if name in APPROVAL_REQUIRED_TOOLS and not approved:
+        return {
+            "ok": False,
+            "summary": f"「{tool_label(name)}」需要用户确认后才会执行",
+            "error": "approval_required",
+            "requires_approval": True,
+            "link": None,
+        }
+    try:
+        if name in READ_TOOLS:
+            with read_only(db):
+                return _dispatch(db, name, args)
+        try:
+            with transaction(db):
+                result = _dispatch(db, name, args)
+                if not result.get("ok"):
+                    raise _Rollback(result)
+                return result
+        except _Rollback as rb:
+            return rb.result
+    except ops.OpError as exc:
+        return _err(exc.message)
+    except ReadOnlyViolation as exc:
+        return _err(f"只读事务拒绝写入：{exc}")
+    except (ValueError, TypeError) as exc:
+        return _err(f"参数格式错误：{exc}")
+    except Exception as exc:  # pragma: no cover - 防御性兜底
+        return _err(f"工具执行异常：{exc}")
+
+
+def _dispatch(db: Session, name: str, args: dict[str, Any]) -> dict:
     args = args or {}
     try:
         ai_user = ops.get_ai_user(db)
@@ -324,23 +427,24 @@ def execute_tool(db: Session, name: str, args: dict[str, Any] | None = None) -> 
                 if not assignee_ref and default_assignee:
                     assignee_ref = default_assignee
                 try:
-                    assignee = _user_ref(db, assignee_ref)
-                    data = {
-                        "title": item.get("title"),
-                        "project_id": req.project_id,
-                        "requirement_id": req.id,
-                        "description": item.get("description") or f"支撑需求 REQ-{req.id}「{req.title}」：{str(item.get('title')).strip()}。",
-                        "acceptance_criteria": item.get("acceptance_criteria") or "",
-                        "priority": item.get("priority") or req.priority or "medium",
-                        "status": "todo",
-                        "assignee_id": assignee.id if assignee else None,
-                        "estimate_hours": float(item.get("estimate_hours") or 0),
-                        "due_date": _parse_date(item.get("due_date"), "截止日期"),
-                        "tags": item.get("tags") or [],
-                        "creator_id": ai_id,
-                    }
-                    task = ops.create_task(db, data, actor_id=ai_id)
-                    created.append({"id": task.id, "title": task.title, "assignee": task.assignee.name if task.assignee else None, "estimate_hours": task.estimate_hours, "priority": task.priority})
+                    with db.begin_nested():
+                        assignee = _user_ref(db, assignee_ref)
+                        data = {
+                            "title": item.get("title"),
+                            "project_id": req.project_id,
+                            "requirement_id": req.id,
+                            "description": item.get("description") or f"支撑需求 REQ-{req.id}「{req.title}」：{str(item.get('title')).strip()}。",
+                            "acceptance_criteria": item.get("acceptance_criteria") or "",
+                            "priority": item.get("priority") or req.priority or "medium",
+                            "status": "todo",
+                            "assignee_id": assignee.id if assignee else None,
+                            "estimate_hours": float(item.get("estimate_hours") or 0),
+                            "due_date": _parse_date(item.get("due_date"), "截止日期"),
+                            "tags": item.get("tags") or [],
+                            "creator_id": ai_id,
+                        }
+                        task = ops.create_task(db, data, actor_id=ai_id)
+                        created.append({"id": task.id, "title": task.title, "assignee": task.assignee.name if task.assignee else None, "estimate_hours": task.estimate_hours, "priority": task.priority})
                 except Exception as exc:  # 单个任务失败不阻断其余任务
                     errors.append(f"第 {idx} 项「{item.get('title')}」：{exc}")
             if created:
@@ -353,7 +457,7 @@ def execute_tool(db: Session, name: str, args: dict[str, Any] | None = None) -> 
                     action="拆解了需求",
                     detail=f"「{req.title}」· 生成 {len(created)} 个任务：" + "、".join(f"TASK-{t['id']}" for t in created[:6]),
                 )
-                db.commit()
+                tx.commit(db)
             if not created:
                 return _err("未能创建任何任务：" + "；".join(errors))
             summary = f"已将需求 REQ-{req.id}「{req.title}」拆解为 {len(created)} 个任务：" + "；".join(f"TASK-{t['id']}「{t['title']}」" for t in created)
@@ -665,7 +769,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "delete_project",
-            "description": "删除项目，并级联删除其下所有需求、任务、BUG。仅在用户明确要求删除项目时调用。",
+            "description": "删除项目，并级联删除其下所有需求、任务、BUG。仅在用户明确要求删除项目时调用。调用后会进入人工审批，需用户在审批卡片中确认后才真正执行。",
             "parameters": _schema({"project_id": {"type": "integer", "description": "项目 ID"}}, ["project_id"]),
         },
     },
@@ -741,7 +845,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "delete_requirement",
-            "description": "删除需求；关联任务与 BUG 会保留并解除关联。仅在用户明确要求时调用。",
+            "description": "删除需求；关联任务与 BUG 会保留并解除关联。仅在用户明确要求时调用。调用后会进入人工审批，需用户在审批卡片中确认后才真正执行。",
             "parameters": _schema({"requirement_id": {"type": "integer"}}, ["requirement_id"]),
         },
     },
@@ -749,7 +853,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "decompose_requirement",
-            "description": "把需求拆解为一组任务并一次性创建，自动关联项目与需求。适合拆成 4-8 个可独立执行、可验收的任务。",
+            "description": "把需求拆解为一组任务并一次性创建，自动关联项目与需求。适合拆成 4-8 个可独立执行、可验收的任务。调用后会进入人工审批，需用户在审批卡片中确认后才真正执行。",
             "parameters": _schema(
                 {
                     "requirement_id": {"type": "integer", "description": "要拆解的需求 ID"},
@@ -886,7 +990,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "delete_task",
-            "description": "删除任务。仅在用户明确要求时调用。",
+            "description": "删除任务。仅在用户明确要求时调用。调用后会进入人工审批，需用户在审批卡片中确认后才真正执行。",
             "parameters": _schema({"task_id": {"type": "integer"}}, ["task_id"]),
         },
     },
@@ -962,7 +1066,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "delete_bug",
-            "description": "删除 BUG。仅在用户明确要求时调用。",
+            "description": "删除 BUG。仅在用户明确要求时调用。调用后会进入人工审批，需用户在审批卡片中确认后才真正执行。",
             "parameters": _schema({"bug_id": {"type": "integer"}}, ["bug_id"]),
         },
     },

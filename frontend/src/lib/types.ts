@@ -255,9 +255,10 @@ export interface ToolTrace {
   name: string;
   label: string;
   arguments?: Record<string, unknown>;
-  status: "running" | "success" | "error";
+  status: "running" | "success" | "error" | "pending" | "cancelled";
   summary: string;
   link?: string | null;
+  approval_id?: string;
 }
 
 export interface AIMessage {

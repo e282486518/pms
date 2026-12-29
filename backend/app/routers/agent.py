@@ -11,7 +11,7 @@ from .. import models, schemas
 from ..constants import BUG_SEVERITIES, BUG_STATUSES, LABELS, PRIORITIES, PROJECT_STATUSES, REQUIREMENT_STATUSES, TASK_STATUSES
 from ..database import get_db
 from ..services import ops, serializers as ser
-from ..services.ai_tools import TOOL_LABELS, TOOLS
+from ..services.ai_tools import TOOL_LABELS, TOOLS, requires_approval
 
 router = APIRouter(prefix="/api/agent", tags=["Agent API（外部 AI 接入）"])
 
@@ -213,7 +213,15 @@ def agent_manifest(request: Request):
             {"method": "POST", "path": "/api/agent/tasks/{task_id}/complete", "summary": "提交完成说明；status=done 时标记完成并写入评论与动态"},
             {"method": "POST", "path": "/api/agent/tasks/{task_id}/comment", "summary": "追加评论或阻塞说明"},
         ],
-        "agent_tools": [{"name": t["function"]["name"], "label": TOOL_LABELS.get(t["function"]["name"], t["function"]["name"]), "description": t["function"]["description"]} for t in TOOLS],
+        "agent_tools": [
+            {
+                "name": t["function"]["name"],
+                "label": TOOL_LABELS.get(t["function"]["name"], t["function"]["name"]),
+                "description": t["function"]["description"],
+                "requires_approval": requires_approval(t["function"]["name"]),
+            }
+            for t in TOOLS
+        ],
         "enums": {
             "task_status": TASK_STATUSES,
             "requirement_status": REQUIREMENT_STATUSES,

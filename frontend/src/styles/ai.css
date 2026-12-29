@@ -521,6 +521,59 @@
   color: var(--amber-strong);
 }
 
+.trace-item.pending {
+  background: rgba(240, 184, 124, 0.09);
+  flex-wrap: wrap;
+}
+
+.trace-status.pending {
+  color: var(--amber-strong);
+}
+
+.trace-status.cancelled {
+  color: var(--muted-2);
+}
+
+.trace-approval {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.trace-approval-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.trace-approval-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.trace-approval-btn.danger {
+  border-color: rgba(188, 69, 60, 0.35);
+  background: rgba(188, 69, 60, 0.08);
+  color: var(--red);
+}
+
+.trace-approval-btn.danger:hover:not(:disabled) {
+  background: rgba(188, 69, 60, 0.16);
+}
+
+.trace-approval-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .trace-label {
   flex-shrink: 0;
   font-weight: 650;

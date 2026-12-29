@@ -29,6 +29,13 @@ export function TasksPage() {
   });
   const [items, setItems] = useState<Task[]>([]);
   const [total, setTotal] = useState(0);
+  // 看板各列独立分页：每列单独记录当前页与数据/总数
+  const [board, setBoard] = useState<Record<BoardStatus, { items: Task[]; total: number }>>({
+    todo: { items: [], total: 0 },
+    doing: { items: [], total: 0 },
+    done: { items: [], total: 0 },
+  });
+  const [boardPages, setBoardPages] = useState<Record<BoardStatus, number>>({ todo: 1, doing: 1, done: 1 });
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,19 +66,45 @@ export function TasksPage() {
   const load = useCallback(async () => {
     setFetching(true);
     try {
-      const res = await api.tasks.list({
+      const base = {
         project_id: projectId === "all" ? undefined : Number(projectId),
-        // 看板视图不展示已取消任务，使用 active 过滤，保证分页总数与卡片一致
-        status: view === "board" ? "active" : status === "all" ? undefined : status,
         priority: priority === "all" ? undefined : priority,
         assignee: assignee === "all" ? undefined : assignee,
         q: debouncedQuery.trim() || undefined,
-        order_by: view === "list" ? "updated" : "due",
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-      });
-      setItems(res.items);
-      setTotal(res.total);
+      };
+      if (view === "board") {
+        // 看板各列按状态分别查询、独立分页，只有当前列本页排满才需要第二页
+        const results = await Promise.all(
+          COLUMNS.map((col) =>
+            api.tasks.list({
+              ...base,
+              status: col.status,
+              order_by: "due",
+              limit: pageSize,
+              offset: (boardPages[col.status] - 1) * pageSize,
+            }),
+          ),
+        );
+        const next: Record<BoardStatus, { items: Task[]; total: number }> = {
+          todo: { items: [], total: 0 },
+          doing: { items: [], total: 0 },
+          done: { items: [], total: 0 },
+        };
+        COLUMNS.forEach((col, i) => {
+          next[col.status] = { items: results[i].items, total: results[i].total };
+        });
+        setBoard(next);
+      } else {
+        const res = await api.tasks.list({
+          ...base,
+          status: status === "all" ? undefined : status,
+          order_by: "updated",
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        });
+        setItems(res.items);
+        setTotal(res.total);
+      }
       setError(null);
     } catch (err) {
       setError(errorMessage(err));
@@ -79,7 +112,7 @@ export function TasksPage() {
       setLoading(false);
       setFetching(false);
     }
-  }, [projectId, status, priority, assignee, debouncedQuery, view, page, pageSize]);
+  }, [projectId, status, priority, assignee, debouncedQuery, view, page, pageSize, boardPages]);
 
   useEffect(() => {
     void load();
@@ -87,6 +120,7 @@ export function TasksPage() {
 
   useEffect(() => {
     setPage(1);
+    setBoardPages((prev) => (prev.todo === 1 && prev.doing === 1 && prev.done === 1 ? prev : { todo: 1, doing: 1, done: 1 }));
   }, [projectId, status, priority, assignee, debouncedQuery, view]);
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -94,29 +128,43 @@ export function TasksPage() {
     if (page > pages) setPage(pages);
   }, [page, pages]);
 
+  // 看板某列总数减少后，把超出范围的页码收敛回最后一页
+  useEffect(() => {
+    if (view !== "board") return;
+    setBoardPages((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const col of COLUMNS) {
+        const max = Math.max(1, Math.ceil(board[col.status].total / pageSize));
+        if (next[col.status] > max) {
+          next[col.status] = max;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [view, board, pageSize]);
+
   const [dragTaskId, setDragTaskId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<BoardStatus | null>(null);
 
-  const boardTasks = useMemo(() => items.filter((t) => t.status !== "cancelled"), [items]);
-  const grouped = useMemo(() => {
-    const groups: Record<BoardStatus, Task[]> = { todo: [], doing: [], done: [] };
-    for (const t of boardTasks) {
-      if (t.status === "todo" || t.status === "doing" || t.status === "done") groups[t.status].push(t);
-    }
-    return groups;
-  }, [boardTasks]);
-
   const moveTask = async (taskId: number, to: BoardStatus) => {
-    const current = items.find((t) => t.id === taskId);
-    if (!current || current.status === to) return;
-    const snapshot = items;
-    setItems((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: to } : t)));
+    const from = COLUMNS.find((c) => board[c.status].items.some((t) => t.id === taskId))?.status;
+    if (!from || from === to) return;
+    const task = board[from].items.find((t) => t.id === taskId);
+    if (!task) return;
+    const snapshot = board;
+    setBoard((prev) => ({
+      ...prev,
+      [from]: { items: prev[from].items.filter((t) => t.id !== taskId), total: Math.max(0, prev[from].total - 1) },
+      [to]: { items: [{ ...task, status: to }, ...prev[to].items], total: prev[to].total + 1 },
+    }));
     try {
       await api.tasks.update(taskId, { status: to });
       toast(`已移至「${COLUMNS.find((c) => c.status === to)?.label}」`);
       invalidate();
     } catch (err) {
-      setItems(snapshot);
+      setBoard(snapshot);
       toast(errorMessage(err), "error");
     }
   };
@@ -218,7 +266,7 @@ export function TasksPage() {
                   <div className="board-col-head">
                     <span className="col-dot" style={{ background: col.dot }} />
                     <span className="col-name">{col.label}</span>
-                    <span className="col-count">{grouped[col.status].length}</span>
+                    <span className="col-count">{board[col.status].total}</span>
                     <button
                       type="button"
                       className="col-add"
@@ -230,10 +278,10 @@ export function TasksPage() {
                     </button>
                   </div>
                   <div className="board-col-body">
-                    {grouped[col.status].length === 0 ? (
+                    {board[col.status].items.length === 0 ? (
                       <div className="col-empty">{hasFilters ? "当前筛选下没有任务" : col.empty}</div>
                     ) : (
-                      grouped[col.status].map((task) => (
+                      board[col.status].items.map((task) => (
                         <TaskCard
                           key={task.id}
                           task={task}
@@ -253,21 +301,25 @@ export function TasksPage() {
                       ))
                     )}
                   </div>
+                  {board[col.status].total > pageSize && (
+                    <div className="board-col-foot">
+                      <Pager
+                        compact
+                        page={boardPages[col.status]}
+                        pageSize={pageSize}
+                        total={board[col.status].total}
+                        itemLabel="个任务"
+                        onPageChange={(p) => setBoardPages((prev) => ({ ...prev, [col.status]: p }))}
+                        onPageSizeChange={(n) => {
+                          setPageSize(n);
+                          setPage(1);
+                          setBoardPages({ todo: 1, doing: 1, done: 1 });
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
-            </div>
-            <div style={{ borderTop: "1px solid var(--line-soft)", marginTop: 8 }}>
-              <Pager
-                page={page}
-                pageSize={pageSize}
-                total={total}
-                itemLabel="个任务"
-                onPageChange={setPage}
-                onPageSizeChange={(n) => {
-                  setPageSize(n);
-                  setPage(1);
-                }}
-              />
             </div>
           </div>
         ) : (

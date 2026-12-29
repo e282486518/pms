@@ -192,6 +192,7 @@ export function Pager({
   onPageChange,
   onPageSizeChange,
   itemLabel = "条",
+  compact = false,
 }: {
   page: number;
   pageSize: number;
@@ -199,15 +200,18 @@ export function Pager({
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
   itemLabel?: string;
+  compact?: boolean;
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.min(Math.max(1, page), pages);
   const numbers = pageNumbers(current, pages);
   return (
-    <div className="pager">
-      <div className="pager-info">
-        共 <b className="num">{total}</b> {itemLabel} · 第 <b className="num">{current}</b> / <span className="num">{pages}</span> 页
-      </div>
+    <div className={`pager ${compact ? "pager-compact" : ""}`}>
+      {!compact && (
+        <div className="pager-info">
+          共 <b className="num">{total}</b> {itemLabel} · 第 <b className="num">{current}</b> / <span className="num">{pages}</span> 页
+        </div>
+      )}
       <div className="pager-controls">
         <SelectField
           className="pager-size"

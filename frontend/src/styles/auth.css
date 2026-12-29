@@ -615,6 +615,23 @@
   white-space: nowrap;
 }
 
+.pager.pager-compact {
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 0 0;
+  border-top: none;
+  background: transparent;
+}
+
+.pager.pager-compact .pager-controls {
+  justify-content: center;
+  gap: 6px;
+}
+
+.pager.pager-compact .pager-size {
+  width: 104px;
+}
+
 .pager-info b {
   color: var(--ink);
   font-weight: 700;

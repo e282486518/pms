@@ -28,6 +28,7 @@ from ..constants import (
 )
 from ..utils import local_today, utcnow
 from . import serializers as ser
+from .tx import commit as _commit
 
 
 class OpError(Exception):
@@ -259,7 +260,7 @@ def create_project(db: Session, data: dict[str, Any], actor_id: int | None = Non
         action="创建了项目",
         detail=f"「{project.name}」",
     )
-    db.commit()
+    _commit(db)
     return get_project(db, project.id)
 
 
@@ -314,7 +315,7 @@ def update_project(db: Session, project_id: int, data: dict[str, Any], actor_id:
             action="更新了项目",
             detail=f"「{project.name}」· {'、'.join(changes)}",
         )
-    db.commit()
+    _commit(db)
     return get_project(db, project.id)
 
 
@@ -358,7 +359,7 @@ def delete_project(db: Session, project_id: int, actor_id: int | None = None) ->
         )
     db.flush()
     db.delete(project)
-    db.commit()
+    _commit(db)
 
 
 # ---------------------------------------------------------------------------
@@ -462,7 +463,7 @@ def create_requirement(db: Session, data: dict[str, Any], actor_id: int | None =
         action="创建了需求",
         detail=f"「{req.title}」",
     )
-    db.commit()
+    _commit(db)
     return get_requirement(db, req.id)
 
 
@@ -542,7 +543,7 @@ def update_requirement(
             action=action,
             detail=f"「{req.title}」· {'、'.join(changes)}",
         )
-    db.commit()
+    _commit(db)
     return get_requirement(db, req.id)
 
 
@@ -569,7 +570,7 @@ def delete_requirement(db: Session, requirement_id: int, actor_id: int | None = 
             detail=f"「{req.title}」",
         )
     db.delete(req)
-    db.commit()
+    _commit(db)
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +722,7 @@ def create_task(db: Session, data: dict[str, Any], actor_id: int | None = None) 
         action="创建了任务",
         detail=f"「{task.title}」" + (f" · 指派给 {assignee.name}" if assignee else ""),
     )
-    db.commit()
+    _commit(db)
     return get_task(db, task.id)
 
 
@@ -859,7 +860,7 @@ def update_task(
             action=action,
             detail=activity_detail,
         )
-    db.commit()
+    _commit(db)
     return get_task(db, task.id)
 
 
@@ -914,7 +915,7 @@ def complete_task(
         created_at=utcnow(),
     )
     db.add(comment)
-    db.commit()
+    _commit(db)
     return get_task(db, task.id)
 
 
@@ -953,7 +954,7 @@ def delete_task(db: Session, task_id: int, actor_id: int | None = None) -> None:
             detail=f"「{task.title}」",
         )
     db.delete(task)
-    db.commit()
+    _commit(db)
 
 
 # ---------------------------------------------------------------------------
@@ -1078,7 +1079,7 @@ def create_bug(db: Session, data: dict[str, Any], actor_id: int | None = None) -
         detail=f"「{bug.title}」· 严重程度：{LABELS['bug_severity'][severity]}"
         + (f" · 指派给 {assignee.name}" if assignee else ""),
     )
-    db.commit()
+    _commit(db)
     return get_bug(db, bug.id)
 
 
@@ -1183,7 +1184,7 @@ def update_bug(db: Session, bug_id: int, data: dict[str, Any], actor_id: int | N
             action=action,
             detail=f"「{bug.title}」· {'、'.join(changes)}",
         )
-    db.commit()
+    _commit(db)
     return get_bug(db, bug.id)
 
 
@@ -1205,7 +1206,7 @@ def delete_bug(db: Session, bug_id: int, actor_id: int | None = None) -> None:
             detail=f"「{bug.title}」",
         )
     db.delete(bug)
-    db.commit()
+    _commit(db)
 
 
 # ---------------------------------------------------------------------------
@@ -1251,7 +1252,7 @@ def add_comment(
         action=f"评论了{entity_label}",
         detail=(getattr(entity, "title", None) or getattr(entity, "name", ""))[:60] + "：" + text[:120].replace("\n", " "),
     )
-    db.commit()
+    _commit(db)
     comment = db.scalars(select(models.Comment).options(joinedload(models.Comment.user)).where(models.Comment.id == comment.id)).first()
     return comment
 
@@ -1470,7 +1471,7 @@ def get_ai_setting_row(db: Session) -> models.AISetting:
     if row is None:
         row = models.AISetting(id=1, base_url=settings.llm_base_url, model=settings.llm_model, api_key="")
         db.add(row)
-        db.commit()
+        _commit(db)
         db.refresh(row)
     return row
 
@@ -1548,7 +1549,7 @@ def update_ai_settings(db: Session, data: dict[str, Any]) -> schemas.AISettingsO
     elif data.get("api_key"):
         row.api_key = data["api_key"].strip()
     row.updated_at = utcnow()
-    db.commit()
+    _commit(db)
     return ai_settings_out(db)
 
 
@@ -1581,7 +1582,7 @@ def create_token(db: Session, name: str, created_by_id: int | None = None) -> tu
         created_at=utcnow(),
     )
     db.add(token)
-    db.commit()
+    _commit(db)
     db.refresh(token)
     return token, raw
 
@@ -1592,7 +1593,7 @@ def revoke_token(db: Session, token_id: int) -> None:
         raise OpError("令牌不存在", 404)
     if token.revoked_at is None:
         token.revoked_at = utcnow()
-        db.commit()
+        _commit(db)
 
 
 def verify_api_token(db: Session, raw_token: str) -> models.APIToken | None:
@@ -1602,7 +1603,7 @@ def verify_api_token(db: Session, raw_token: str) -> models.APIToken | None:
     if token is None or token.revoked_at is not None:
         return None
     token.last_used_at = utcnow()
-    db.commit()
+    _commit(db)
     return token
 
 

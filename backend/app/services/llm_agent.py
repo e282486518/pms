@@ -15,9 +15,9 @@ from .. import models
 from ..config import settings
 from ..constants import ENTITY_LABELS, LABELS
 from ..utils import local_today
-from . import ops
+from . import approvals, ops
 from . import serializers as ser
-from .ai_tools import TOOLS, execute_tool, tool_label
+from .ai_tools import TOOLS, describe_action, execute_tool, requires_approval, tool_label
 
 MAX_STEPS = 8
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
@@ -70,7 +70,7 @@ def build_system_prompt(db: Session) -> str:
 2. 始终使用简体中文，表达简洁、结构化，可使用 Markdown 列表、表格与加粗。
 3. 只在关键信息缺失时追问（例如创建任务/BUG 缺少项目）。项目不明确时列出可选项目让用户选；用户说“直接创建/先建草稿”时用已有信息创建。
 4. 写操作成功后，用一句话确认变更并给出编号（如 REQ-12、TASK-31、BUG-5），方便用户定位；工具返回 ok=false 时如实说明原因，绝不假装成功。
-5. 用户明确要求删除，或已确认删除时，才调用 delete_* 工具。
+5. 用户明确要求删除，或已确认删除时，才调用 delete_* 工具；删除与批量拆解等高风险工具会先暂停等待用户在审批卡片中确认，调用后不要声称已经执行，应提示用户确认。
 6. 日期一律使用 YYYY-MM-DD，并根据今天日期换算“明天/本周五/下周三”等相对日期。
 
 ## 场景手册
@@ -148,8 +148,9 @@ async def run_llm_agent(
     history: list[dict[str, str]],
     user_text: str,
     context: dict[str, Any] | None = None,
+    session: models.AISession | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """执行带工具调用的流式对话，产出统一事件：delta / tool_start / tool_result / error。"""
+    """执行带工具调用的流式对话，产出统一事件：delta / tool_start / tool_result / approval_required / error。"""
     client = AsyncOpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], timeout=settings.llm_timeout_seconds, max_retries=1)
     system_prompt = build_system_prompt(db)
     ctx_text = _describe_context(db, context)
@@ -211,6 +212,7 @@ async def run_llm_agent(
             if not calls:
                 break
 
+            approval_paused = False
             for i, c in enumerate(calls):
                 call_id = c["id"] or f"call_{step}_{i}"
                 name = c["name"]
@@ -226,6 +228,30 @@ async def run_llm_agent(
                 yield {"event": "tool_start", "data": {"id": call_id, "name": name, "label": label, "arguments": args}}
                 if arg_error:
                     result = {"ok": False, "summary": f"执行失败：{arg_error}", "error": arg_error, "link": None}
+                elif requires_approval(name):
+                    preview = describe_action(db, name, args)
+                    if session is None:
+                        result = {"ok": False, "summary": "缺少会话上下文，无法发起人工审批", "link": None}
+                    else:
+                        approval_id = approvals.register_pending(db, session, name, args, preview)
+                        yield {
+                            "event": "approval_required",
+                            "data": {
+                                "id": call_id,
+                                "approval_id": approval_id,
+                                "name": name,
+                                "label": label,
+                                "arguments": args,
+                                "preview": preview,
+                            },
+                        }
+                        yield {
+                            "event": "delta",
+                            "data": {"text": f"\n\n该操作需要你确认后才会执行：{preview}\n\n请在上方卡片中点击「确认执行」或「取消」。"},
+                        }
+                        emitted_text = True
+                        approval_paused = True
+                        break
                 else:
                     result = execute_tool(db, name, args)
                 yield {
@@ -247,6 +273,8 @@ async def run_llm_agent(
                         "content": json.dumps(result, ensure_ascii=False)[:12000],
                     }
                 )
+            if approval_paused:
+                break
         else:
             yield {"event": "delta", "data": {"text": "\n\n（已达到单轮最大工具调用步数，操作可能尚未全部完成，请继续发送指令。）"}}
             emitted_text = True

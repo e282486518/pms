@@ -502,6 +502,17 @@ class ChatRequest(BaseModel):
     context: ChatContext | None = None
 
 
+class ApprovalDecisionRequest(BaseModel):
+    session_id: int = Field(description="待审批动作所属的 AI 会话 ID")
+
+
+class ApprovalResult(BaseModel):
+    ok: bool
+    status: Literal["success", "error", "cancelled"]
+    summary: str = ""
+    link: str | None = None
+
+
 class TokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 

@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, models, schemas
 from ..database import SessionLocal, get_db
-from ..services import llm_agent, local_agent, ops
+from ..services import approvals, llm_agent, local_agent, ops
+from ..services.ai_tools import execute_tool
 from ..services.llm_agent import test_llm_connection
 from ..utils import utcnow
 
@@ -128,8 +129,8 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     session.updated_at = utcnow()
     cfg = ops.effective_ai_config(db)
     if cfg["api_key"]:
-        # 切换到模型模式后清理本地向导状态，避免残留流程影响自由对话
-        session.context = {}
+        # 切换到模型模式后清理本地向导状态，避免残留流程影响自由对话（保留待审批动作）
+        session.context = approvals.preserve_pending(session.context)
     db.commit()
     session_id = session.id
     session_title = session.title
@@ -144,7 +145,7 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
             yield _sse("session", {"session_id": session_id, "title": session_title, "mode": "llm" if cfg["api_key"] else "local"})
             current_session = _get_session(stream_db, session_id, owner_id)
             generator = (
-                llm_agent.run_llm_agent(stream_db, cfg, history, payload.message, context)
+                llm_agent.run_llm_agent(stream_db, cfg, history, payload.message, context, current_session)
                 if cfg["api_key"]
                 else local_agent.run_local_agent(stream_db, current_session, history, payload.message, context)
             )
@@ -152,7 +153,8 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
                 name = event.get("event")
                 data = event.get("data") or {}
                 if name == "_context":
-                    current_session.context = data or {}
+                    approvals.merge_flow_context(current_session, data or {})
+                    stream_db.commit()
                     continue
                 if name == "delta":
                     text_parts.append(data.get("text", ""))
@@ -168,6 +170,20 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
                             "link": None,
                         }
                     )
+                elif name == "approval_required":
+                    trace = next((t for t in tool_trace if t["id"] == data.get("id")), None)
+                    if trace is None:
+                        trace = {
+                            "id": data.get("id"),
+                            "name": data.get("name"),
+                            "label": data.get("label"),
+                            "arguments": data.get("arguments") or {},
+                        }
+                        tool_trace.append(trace)
+                    trace["status"] = "pending"
+                    trace["summary"] = data.get("preview", "")
+                    trace["approval_id"] = data.get("approval_id")
+                    trace["arguments"] = data.get("arguments") or trace.get("arguments") or {}
                 elif name == "tool_result":
                     trace = next((t for t in tool_trace if t["id"] == data.get("id")), None)
                     if trace is None:
@@ -223,6 +239,33 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/approvals/{approval_id}/approve", response_model=schemas.ApprovalResult, summary="确认执行待审批的 AI 工具动作", description="高风险 AI 工具（删除、批量拆解）在对话中暂停后，由用户点击确认执行。参数由服务端保存，前端只回传会话与审批 ID。")
+def approve_tool_action(approval_id: str, payload: schemas.ApprovalDecisionRequest, db: Session = Depends(get_db)):
+    owner_id = ops.get_current_user(db).id
+    session = _get_session(db, payload.session_id, owner_id)
+    pending = approvals.pop_pending(db, session, approval_id)
+    if pending is None:
+        raise ops.OpError("审批不存在或已过期，请重新发起操作", 404)
+    result = execute_tool(db, pending.get("tool", ""), pending.get("args") or {}, approved=True)
+    ok = bool(result.get("ok"))
+    summary = result.get("summary", "")
+    link = result.get("link")
+    approvals.update_trace(db, session, approval_id, status="success" if ok else "error", summary=summary, link=link)
+    return schemas.ApprovalResult(ok=ok, status="success" if ok else "error", summary=summary, link=link)
+
+
+@router.post("/approvals/{approval_id}/reject", response_model=schemas.ApprovalResult, summary="取消待审批的 AI 工具动作", description="放弃执行高风险 AI 工具，不修改任何数据。")
+def reject_tool_action(approval_id: str, payload: schemas.ApprovalDecisionRequest, db: Session = Depends(get_db)):
+    owner_id = ops.get_current_user(db).id
+    session = _get_session(db, payload.session_id, owner_id)
+    pending = approvals.pop_pending(db, session, approval_id)
+    if pending is None:
+        raise ops.OpError("审批不存在或已过期，请重新发起操作", 404)
+    summary = "已取消，未执行任何操作"
+    approvals.update_trace(db, session, approval_id, status="cancelled", summary=summary)
+    return schemas.ApprovalResult(ok=True, status="cancelled", summary=summary)
 
 
 @router.get("/settings", response_model=schemas.AISettingsOut, dependencies=[Depends(auth.require_admin)], summary="读取模型设置（仅管理员）", description="仅管理员可用。API Key 永不回显明文，只返回掩码与来源；所有成员共用这一份全局模型配置。")

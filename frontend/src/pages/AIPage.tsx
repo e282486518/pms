@@ -187,6 +187,23 @@ export function AIPage() {
             );
             // 任何写操作完成后刷新页面数据（列表、看板、抽屉等）
             invalidate();
+          } else if (event === "approval_required") {
+            const id = String(data.id ?? "");
+            const approvalId = String(data.approval_id ?? "");
+            const summary = String(data.preview ?? "");
+            const label = String(data.label ?? data.name ?? "工具调用");
+            const name = String(data.name ?? "");
+            const args = (data.arguments as Record<string, unknown>) ?? {};
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== tempAiId) return m;
+                const exists = m.tool_trace.some((t) => t.id === id);
+                const trace: ToolTrace[] = exists
+                  ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: "pending" as const, summary, approval_id: approvalId, arguments: args } : t))
+                  : [...m.tool_trace, { id, name, label, status: "pending" as const, summary, approval_id: approvalId, arguments: args }];
+                return { ...m, tool_trace: trace };
+              }),
+            );
           } else if (event === "suggestions") {
             const items = Array.isArray(data.items) ? (data.items as unknown[]).map(String) : [];
             setSuggestions(items);
@@ -294,6 +311,35 @@ export function AIPage() {
   const stop = () => {
     abortRef.current?.abort();
   };
+
+  const handleApproval = useCallback(
+    async (messageId: number | string, traceId: string, approvalId: string, decision: "approve" | "reject") => {
+      const sid = activeSessionRef.current;
+      if (!sid) {
+        toast("会话尚未建立，请刷新后重试", "error");
+        return;
+      }
+      try {
+        const res = decision === "approve" ? await api.ai.approveApproval(sid, approvalId) : await api.ai.rejectApproval(sid, approvalId);
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== messageId) return m;
+            return {
+              ...m,
+              tool_trace: m.tool_trace.map((t) =>
+                t.id === traceId ? { ...t, status: res.status, summary: res.summary || t.summary, link: res.link ?? t.link } : t,
+              ),
+            };
+          }),
+        );
+        toast(res.status === "cancelled" ? "已取消，未执行任何操作" : res.ok ? "已确认执行" : "执行失败，请查看原因");
+        invalidate();
+      } catch (err) {
+        toast(errorMessage(err), "error");
+      }
+    },
+    [invalidate, toast],
+  );
 
   const onComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -499,7 +545,7 @@ export function AIPage() {
               <div className="ai-messages" ref={scrollRef}>
                 <div className="ai-thread">
                   {messages.map((m) => (
-                    <MessageItem key={m.id} message={m} me={me} />
+                    <MessageItem key={m.id} message={m} me={me} onApproval={handleApproval} />
                   ))}
                 </div>
               </div>
@@ -553,7 +599,7 @@ export function AIPage() {
                     </div>
                   </div>
                 </div>
-                <div className="ai-composer-note">小舟会通过工具调用读写站点数据，重要变更请核对结果 · 涉及删除时请先确认</div>
+                <div className="ai-composer-note">小舟会通过工具调用读写站点数据，重要变更请核对结果 · 删除与批量拆解等高风险操作会先弹出审批卡片，确认后才会执行</div>
               </div>
             )}
           </section>
@@ -565,10 +611,23 @@ export function AIPage() {
 
 /* ============================== 工具时间线 ============================== */
 
-function ToolTraceBlock({ trace, live }: { trace: ToolTrace[]; live: boolean }) {
+type ApprovalHandler = (messageId: number | string, traceId: string, approvalId: string, decision: "approve" | "reject") => Promise<void>;
+
+function ToolTraceBlock({
+  trace,
+  live,
+  messageId,
+  onApproval,
+}: {
+  trace: ToolTrace[];
+  live: boolean;
+  messageId: number | string;
+  onApproval: ApprovalHandler;
+}) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(live);
+  const [open, setOpen] = useState(live || trace.some((t) => t.status === "pending"));
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (live) setOpen(true);
@@ -576,15 +635,41 @@ function ToolTraceBlock({ trace, live }: { trace: ToolTrace[]; live: boolean }) 
 
   if (trace.length === 0) return null;
   const running = trace.some((t) => t.status === "running");
+  const pendingCount = trace.filter((t) => t.status === "pending").length;
   const errorCount = trace.filter((t) => t.status === "error").length;
   const runningItem = trace.find((t) => t.status === "running");
-  const headText = running ? `正在执行：${runningItem?.label ?? "工具调用"}…` : `执行了 ${trace.length} 个操作${errorCount > 0 ? ` · ${errorCount} 个失败` : ""}`;
+  const headText = running
+    ? `正在执行：${runningItem?.label ?? "工具调用"}…`
+    : pendingCount > 0
+      ? `有 ${pendingCount} 个操作等待确认`
+      : `执行了 ${trace.length} 个操作${errorCount > 0 ? ` · ${errorCount} 个失败` : ""}`;
+
+  const decide = async (t: ToolTrace, decision: "approve" | "reject") => {
+    if (!t.approval_id || busyId) return;
+    setBusyId(t.id);
+    try {
+      await onApproval(messageId, t.id, t.approval_id, decision);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const statusFallback = (status: ToolTrace["status"]) =>
+    status === "error" ? "执行失败" : status === "pending" ? "等待确认" : status === "cancelled" ? "已取消" : "已完成";
 
   return (
     <div className={`trace ${open ? "open" : ""}`}>
       <button type="button" className="trace-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <span className="trace-head-icon">
-          {running ? <Spinner size={12} /> : errorCount > 0 ? <AlertTriangle size={13} style={{ color: "var(--red)" }} /> : <ListChecks size={14} />}
+          {running ? (
+            <Spinner size={12} />
+          ) : pendingCount > 0 ? (
+            <AlertTriangle size={13} style={{ color: "var(--amber-strong)" }} />
+          ) : errorCount > 0 ? (
+            <AlertTriangle size={13} style={{ color: "var(--red)" }} />
+          ) : (
+            <ListChecks size={14} />
+          )}
         </span>
         <span className="trace-head-text">{headText}</span>
         <span className="trace-head-meta">
@@ -597,14 +682,38 @@ function ToolTraceBlock({ trace, live }: { trace: ToolTrace[]; live: boolean }) 
           {trace.map((t, idx) => {
             const key = `${t.id}-${idx}`;
             const isExpanded = expanded === key;
+            const busy = busyId === t.id;
             return (
-              <div key={key} className={`trace-item ${t.status === "running" ? "running" : ""} ${isExpanded ? "expanded" : ""}`} onClick={() => setExpanded(isExpanded ? null : key)} title="点击展开或收起摘要">
+              <div
+                key={key}
+                className={`trace-item ${t.status === "running" ? "running" : ""} ${t.status === "pending" ? "pending" : ""} ${isExpanded ? "expanded" : ""}`}
+                onClick={() => setExpanded(isExpanded ? null : key)}
+                title="点击展开或收起摘要"
+              >
                 <span className={`trace-status ${t.status}`}>
-                  {t.status === "running" ? <Spinner size={11} /> : t.status === "success" ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                  {t.status === "running" ? (
+                    <Spinner size={11} />
+                  ) : t.status === "success" ? (
+                    <CheckCircle2 size={13} />
+                  ) : t.status === "pending" ? (
+                    <AlertTriangle size={13} />
+                  ) : (
+                    <XCircle size={13} />
+                  )}
                 </span>
                 <span className="trace-label">{t.label}</span>
-                <span className="trace-summary">{t.status === "running" ? "执行中…" : t.summary || (t.status === "error" ? "执行失败" : "已完成")}</span>
-                {t.link && t.status !== "running" && (
+                <span className="trace-summary">{t.status === "running" ? "执行中…" : t.summary || statusFallback(t.status)}</span>
+                {t.status === "pending" && t.approval_id && (
+                  <span className="trace-approval" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" className="trace-approval-btn danger" disabled={busy} onClick={() => void decide(t, "approve")}>
+                      {busy ? "执行中…" : "确认执行"}
+                    </button>
+                    <button type="button" className="trace-approval-btn" disabled={busy} onClick={() => void decide(t, "reject")}>
+                      取消
+                    </button>
+                  </span>
+                )}
+                {t.link && t.status !== "running" && t.status !== "pending" && (
                   <button
                     type="button"
                     className="trace-link"
@@ -627,7 +736,15 @@ function ToolTraceBlock({ trace, live }: { trace: ToolTrace[]; live: boolean }) 
 
 /* ============================== 消息 ============================== */
 
-function MessageItem({ message, me }: { message: UIMessage; me: { name: string; color: string; is_ai: boolean } | null | undefined }) {
+function MessageItem({
+  message,
+  me,
+  onApproval,
+}: {
+  message: UIMessage;
+  me: { name: string; color: string; is_ai: boolean } | null | undefined;
+  onApproval: ApprovalHandler;
+}) {
   if (message.role === "user") {
     return (
       <div className="msg user">
@@ -646,7 +763,7 @@ function MessageItem({ message, me }: { message: UIMessage; me: { name: string; 
           <span className="msg-name">小舟</span>
           <span className="msg-time">{message.streaming ? "正在回复…" : fmtDateTime(message.created_at)}</span>
         </div>
-        <ToolTraceBlock trace={message.tool_trace} live={Boolean(message.streaming)} />
+        <ToolTraceBlock trace={message.tool_trace} live={Boolean(message.streaming)} messageId={message.id} onApproval={onApproval} />
         {message.error && (
           <div className="ai-error-box">
             <AlertTriangle size={13} />
