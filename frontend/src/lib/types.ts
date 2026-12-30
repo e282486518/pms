@@ -295,3 +295,10 @@ export interface ListResponse<T> {
   items: T[];
   total: number;
 }
+
+export interface ImageUploadResult {
+  url: string;
+  key: string;
+  name: string;
+  size: number;
+}

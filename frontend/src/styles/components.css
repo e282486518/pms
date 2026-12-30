@@ -1285,6 +1285,75 @@
   padding: 8px 10px !important;
 }
 
+.comment-input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.comment-input-wrap .openui-textarea {
+  width: 100%;
+}
+
+/* Markdown 内容与图片插入 */
+.md-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+}
+
+.md-field > :first-child {
+  width: 100%;
+}
+
+.md-image-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.md-image-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-softer);
+}
+
+.md-image-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.comment-bubble-md {
+  display: block;
+  white-space: normal;
+}
+
+.comment-bubble-md .md-body {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.project-comments .drawer-section {
+  margin-top: 0;
+}
+
 /* 关联项列表 */
 .related-list {
   display: flex;

@@ -992,6 +992,12 @@
   max-width: 760px;
 }
 
+.detail-desc .md-body {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
 .detail-meta {
   display: flex;
   align-items: center;
@@ -1174,7 +1180,6 @@
   font-size: 12.5px;
   line-height: 1.7;
   color: var(--ink-2);
-  white-space: pre-wrap;
 }
 
 .distribution-row {

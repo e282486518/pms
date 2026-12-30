@@ -31,6 +31,7 @@ import { errorMessage, useApp } from "../lib/store";
 import { dueInfo, fmtDate, fmtDateTime, labelOf, parseChecklist, stripMarkdown, timeAgo } from "../lib/format";
 import type { BugDetail, Comment, RequirementDetail, TaskDetail } from "../lib/types";
 import { Avatar, DrawerShell, ErrorBlock, InfoRow, Markdown, PriorityLabel, ProjectTag, Spinner, StatusPill } from "./ui";
+import { MarkdownImageButton } from "./MarkdownImageButton";
 
 export function EntityDrawers() {
   const { drawer, closeDrawer } = useApp();
@@ -75,13 +76,13 @@ function DueChip({ date, done }: { date: string | null; done?: boolean }) {
 
 /* ============================== 评论 ============================== */
 
-function CommentSection({
+export function CommentSection({
   entityType,
   entityId,
   comments,
   onPosted,
 }: {
-  entityType: "requirement" | "task" | "bug";
+  entityType: "project" | "requirement" | "task" | "bug";
   entityId: number;
   comments: Comment[];
   onPosted: () => void | Promise<void>;
@@ -96,7 +97,14 @@ function CommentSection({
     if (!text || posting) return;
     setPosting(true);
     try {
-      const group = entityType === "requirement" ? api.requirements : entityType === "task" ? api.tasks : api.bugs;
+      const group =
+        entityType === "requirement"
+          ? api.requirements
+          : entityType === "task"
+            ? api.tasks
+            : entityType === "bug"
+              ? api.bugs
+              : api.projects;
       await group.comment(entityId, text);
       setContent("");
       await onPosted();
@@ -127,7 +135,9 @@ function CommentSection({
                     {timeAgo(c.created_at)}
                   </span>
                 </div>
-                <div className="comment-bubble">{c.content}</div>
+                <div className="comment-bubble comment-bubble-md">
+                  <Markdown text={c.content} />
+                </div>
               </div>
             </div>
           ))}
@@ -137,19 +147,28 @@ function CommentSection({
       )}
       <div className="comment-form">
         <Avatar user={me} size="sm" />
-        <TextArea
-          rows={1}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          placeholder="写下评论…（Ctrl + Enter 发送）"
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        <Button variant="primary" size="small" onClick={() => void submit()} disabled={posting || !content.trim()} iconLeft={posting ? <Spinner size={11} /> : <Send size={13} />}>
+        <div className="comment-input-wrap">
+          <TextArea
+            rows={1}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder="写下评论…（支持 Markdown 与图片，Ctrl + Enter 发送）"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+          />
+          <MarkdownImageButton value={content} onChange={setContent} label="插入图片" />
+        </div>
+        <Button
+          variant="primary"
+          size="small"
+          onClick={() => void submit()}
+          disabled={posting || !content.trim()}
+          iconLeft={posting ? <Spinner size={11} /> : <Send size={13} />}
+        >
           发送
         </Button>
       </div>

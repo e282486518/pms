@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 90.0
     llm_max_steps: int = 50
 
+    # 阿里云 OSS（图片上传）
+    oss_access_key_id: str = ""
+    oss_access_key_secret: str = ""
+    oss_bucket: str = ""
+    oss_endpoint: str = "oss-cn-hangzhou.aliyuncs.com"
+    # 可选：自定义访问域名（如 CDN / 绑定域名）；留空时按 https://{bucket}.{endpoint} 生成完整链接
+    oss_public_base_url: str = ""
+    oss_upload_prefix: str = "pms/images"
+
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",

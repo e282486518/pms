@@ -6,6 +6,7 @@ import { errorMessage, useApp, type FormState } from "../lib/store";
 import { labelOf } from "../lib/format";
 import type { Project, Requirement } from "../lib/types";
 import { Field, Modal, SelectField, Spinner, type SelectOption } from "./ui";
+import { MarkdownImageButton } from "./MarkdownImageButton";
 
 const NONE = "__none__";
 
@@ -406,8 +407,11 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
               <Field label="截止日期">
                 <input type="date" className="native-date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </Field>
-              <Field label="项目简介" className="span-2" hint="用一两句话说明项目目标与范围，会显示在项目卡片上">
-                <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} placeholder="这个项目要解决什么问题、交付什么结果？" />
+              <Field label="项目简介" className="span-2" hint="支持 Markdown，可上传图片并插入到内容中（图片链接以完整地址保存）">
+                <div className="md-field">
+                  <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} placeholder="这个项目要解决什么问题、交付什么结果？" />
+                  <MarkdownImageButton value={description} onChange={setDescription} />
+                </div>
               </Field>
             </div>
           )}
@@ -436,8 +440,11 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
               <Field label="来源" hint="如 用户访谈 / 内部规划 / 客户反馈">
                 <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="内部规划" maxLength={80} />
               </Field>
-              <Field label="需求描述" className="span-2" hint="支持 Markdown。也可以把模糊想法交给 AI 助手，通过对话完成澄清">
-                <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="背景与问题、目标、用户场景、范围边界…" />
+              <Field label="需求描述" className="span-2" hint="支持 Markdown，可上传图片并插入到内容中；也可以把模糊想法交给 AI 助手，通过对话完成澄清">
+                <div className="md-field">
+                  <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="背景与问题、目标、用户场景、范围边界…" />
+                  <MarkdownImageButton value={description} onChange={setDescription} />
+                </div>
               </Field>
               <Field label="验收标准" className="span-2" hint="每行一条可验证的标准；AI 澄清与任务拆解都会参考这里">
                 <TextArea value={acceptance} onChange={(e) => setAcceptance(e.target.value)} rows={4} placeholder={"每行一条，例如：\n核心流程可端到端完成\n关键操作不超过 3 步"} />
@@ -478,8 +485,11 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
               <Field label="标签" className="span-2" hint="用逗号分隔，如：前端, 体验">
                 <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="前端, 体验" />
               </Field>
-              <Field label="任务描述" className="span-2">
-                <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} placeholder="具体要做什么、涉及哪些模块、有哪些注意事项？" />
+              <Field label="任务描述" className="span-2" hint="支持 Markdown，可上传图片并插入到内容中">
+                <div className="md-field">
+                  <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} placeholder="具体要做什么、涉及哪些模块、有哪些注意事项？" />
+                  <MarkdownImageButton value={description} onChange={setDescription} />
+                </div>
               </Field>
               <Field label="完成标准" className="span-2">
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -528,8 +538,11 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
               <Field label="复现步骤" className="span-2" hint="按行编号，越具体越容易定位">
                 <TextArea value={steps} onChange={(e) => setSteps(e.target.value)} rows={4} placeholder={"1. 进入任务看板\n2. 拖拽任务到已完成\n3. 观察列头计数"} />
               </Field>
-              <Field label="现象描述" className="span-2">
-                <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="实际表现与预期表现分别是什么？" />
+              <Field label="现象描述" className="span-2" hint="支持 Markdown，可上传图片并插入到内容中">
+                <div className="md-field">
+                  <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="实际表现与预期表现分别是什么？" />
+                  <MarkdownImageButton value={description} onChange={setDescription} />
+                </div>
               </Field>
               {(status === "resolved" || status === "closed" || resolution) && (
                 <Field label="解决方案" className="span-2" hint="记录原因与修复方式，便于回归验证">

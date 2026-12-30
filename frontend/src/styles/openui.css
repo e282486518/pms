@@ -382,6 +382,14 @@
   margin: 12px 0;
 }
 
+.md-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  margin: 6px 0;
+}
+
 .md-body input[type="checkbox"] {
   margin: 0 5px 0 0;
   accent-color: var(--accent);

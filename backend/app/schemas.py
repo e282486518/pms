@@ -88,7 +88,7 @@ class EntityRef(BaseModel):
 
 
 class CommentCreate(BaseModel):
-    content: str = Field(min_length=1, max_length=4000, description="评论内容")
+    content: str = Field(min_length=1, max_length=4000, description="评论内容，支持 Markdown 与图片")
     user_id: int | None = Field(default=None, description="评论人 ID，默认当前用户")
 
 

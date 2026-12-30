@@ -18,6 +18,14 @@ os.environ["LLM_API_KEY"] = ""
 # 避免本地 .env 中可能存在的模型配置影响测试
 os.environ["LLM_BASE_URL"] = "http://127.0.0.1:9/v1"
 os.environ["LLM_MODEL"] = "test-model"
+for key in (
+    "OSS_ACCESS_KEY_ID",
+    "OSS_ACCESS_KEY_SECRET",
+    "OSS_BUCKET",
+    "OSS_ENDPOINT",
+    "OSS_PUBLIC_BASE_URL",
+):
+    os.environ[key] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 

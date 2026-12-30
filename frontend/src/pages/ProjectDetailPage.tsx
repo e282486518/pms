@@ -24,8 +24,9 @@ import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { usePagedList } from "../lib/hooks";
 import { dueInfo, fmtDate, fmtDateTime, fmtRange, labelOf, parseChecklist, priorityColor, timeAgo } from "../lib/format";
-import type { Activity, Bug, Project, Requirement, Task } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
+import type { Activity, Bug, Comment, Project, Requirement, Task } from "../lib/types";
+import { Avatar, EmptyState, ErrorBlock, Markdown, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
+import { CommentSection } from "../components/drawers";
 
 type TabKey = "overview" | "requirements" | "tasks" | "bugs" | "activities";
 
@@ -42,6 +43,7 @@ export function ProjectDetailPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [bugs, setBugs] = useState<Bug[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("overview");
@@ -53,23 +55,33 @@ export function ProjectDetailPage() {
       return;
     }
     try {
-      const [p, r, t, b, a] = await Promise.all([
+      const [p, r, t, b, a, c] = await Promise.all([
         api.projects.get(pid),
         api.requirements.list({ project_id: pid }),
         api.tasks.list({ project_id: pid, limit: 200 }),
         api.bugs.list({ project_id: pid }),
         api.projects.activities(pid, 40),
+        api.projects.comments(pid),
       ]);
       setProject(p);
       setReqs(r.items);
       setTasks(t.items);
       setBugs(b.items);
       setActivities(a);
+      setComments(c);
       setError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setLoading(false);
+    }
+  }, [pid]);
+
+  const reloadComments = useCallback(async () => {
+    try {
+      setComments(await api.projects.comments(pid));
+    } catch {
+      /* 评论刷新失败时保持现有列表 */
     }
   }, [pid]);
 
@@ -197,7 +209,13 @@ export function ProjectDetailPage() {
                 <span className="tag">{project.key}</span>
                 <span className="code code-light">PRJ-{project.id}</span>
               </div>
-              <p className="detail-desc">{project.description || "还没有项目简介。"}</p>
+              {project.description ? (
+                <div className="detail-desc">
+                  <Markdown text={project.description} />
+                </div>
+              ) : (
+                <p className="detail-desc">还没有项目简介。</p>
+              )}
               <div className="detail-meta">
                 <span className="detail-meta-item">
                   <Users size={13} /> 负责人：{project.owner ? project.owner.name : "未指定"}
@@ -290,7 +308,7 @@ export function ProjectDetailPage() {
                   <div className="overview-title">
                     <InfoIcon size={14} /> 项目简介
                   </div>
-                  <div className="overview-text">{project.description || "还没有项目简介。"}</div>
+                  <div className="overview-text">{project.description ? <Markdown text={project.description} /> : "还没有项目简介。"}</div>
                 </div>
 
                 <div className="card overview-block">
@@ -453,6 +471,10 @@ export function ProjectDetailPage() {
                     </button>
                   </div>
                   {renderFeed(activities.slice(0, 7))}
+                </div>
+
+                <div className="card overview-block project-comments">
+                  <CommentSection entityType="project" entityId={project.id} comments={comments} onPosted={reloadComments} />
                 </div>
               </div>
             </div>

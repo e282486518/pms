@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .auth import AuthContextMiddleware, require_user
 from .config import PROJECT_DIR, settings
 from .database import init_db
-from .routers import agent, ai, auth, bugs, core, projects, requirements, tasks, users
+from .routers import agent, ai, auth, bugs, core, projects, requirements, tasks, uploads, users
 from .seed import seed_if_empty
 from .services.ops import OpError
 
@@ -42,6 +42,7 @@ TAGS_METADATA = [
     {"name": "任务", "description": "任务 CRUD、状态流转、完成标准、工时与评论"},
     {"name": "BUG", "description": "缺陷 CRUD、严重程度、复现步骤与解决方案"},
     {"name": "AI 助手", "description": "按成员隔离的会话、SSE 对话、模型设置（仅管理员）与 API 令牌"},
+    {"name": "上传", "description": "图片上传到阿里云 OSS，返回完整访问链接"},
     {"name": "Agent API（外部 AI 接入）", "description": "供外部 AI 读取任务列表、认领、完成任务（X-API-Key）"},
 ]
 
@@ -79,7 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(agent.router)
     # 需要登录的路由：所有业务接口
-    for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router):
+    for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router, uploads.router):
         app.include_router(router, dependencies=[Depends(require_user)])
     # 管理员专属：成员管理
     app.include_router(users.router)

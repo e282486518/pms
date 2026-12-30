@@ -10,6 +10,7 @@ import type {
   BugDetail,
   Comment,
   DashboardData,
+  ImageUploadResult,
   ListResponse,
   Meta,
   Project,
@@ -64,7 +65,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     res = await fetch(path, {
       ...init,
       headers: {
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(typeof init?.body === "string" ? { "Content-Type": "application/json" } : {}),
         ...authHeaders(),
         ...(init?.headers || {}),
       },
@@ -248,6 +249,9 @@ export const api = {
     update: (id: number, data: ProjectInput) => request<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
     remove: (id: number) => request<void>(`/api/projects/${id}`, { method: "DELETE" }),
     activities: (id: number, limit = 30) => request<Activity[]>(`/api/projects/${id}/activities${buildQuery({ limit })}`),
+    comments: (id: number) => request<Comment[]>(`/api/projects/${id}/comments`),
+    comment: (id: number, content: string) =>
+      request<Comment>(`/api/projects/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
   },
 
   requirements: {
@@ -256,7 +260,8 @@ export const api = {
     create: (data: RequirementInput) => request<RequirementDetail>("/api/requirements", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: RequirementInput) => request<RequirementDetail>(`/api/requirements/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
     remove: (id: number) => request<void>(`/api/requirements/${id}`, { method: "DELETE" }),
-    comment: (id: number, content: string) => request<Comment>(`/api/requirements/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
+    comment: (id: number, content: string) =>
+      request<Comment>(`/api/requirements/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
   },
 
   tasks: {
@@ -265,7 +270,8 @@ export const api = {
     create: (data: TaskInput) => request<TaskDetail>("/api/tasks", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: TaskInput) => request<TaskDetail>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
     remove: (id: number) => request<void>(`/api/tasks/${id}`, { method: "DELETE" }),
-    comment: (id: number, content: string) => request<Comment>(`/api/tasks/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
+    comment: (id: number, content: string) =>
+      request<Comment>(`/api/tasks/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
   },
 
   bugs: {
@@ -274,7 +280,16 @@ export const api = {
     create: (data: BugInput) => request<BugDetail>("/api/bugs", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: BugInput) => request<BugDetail>(`/api/bugs/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
     remove: (id: number) => request<void>(`/api/bugs/${id}`, { method: "DELETE" }),
-    comment: (id: number, content: string) => request<Comment>(`/api/bugs/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
+    comment: (id: number, content: string) =>
+      request<Comment>(`/api/bugs/${id}/comments`, { method: "POST", body: JSON.stringify({ content }) }),
+  },
+
+  uploads: {
+    image: (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<ImageUploadResult>("/api/uploads/image", { method: "POST", body: form });
+    },
   },
 
   ai: {
