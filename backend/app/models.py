@@ -251,6 +251,8 @@ class AIMessage(Base):
     content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     reasoning_content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     tool_trace: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    # 消息状态：completed（正常）/ cancelled（用户取消，保留部分内容）/ error（失败）
+    status: Mapped[str] = mapped_column(String(16), default="completed", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     session: Mapped[AISession] = relationship(back_populates="messages")

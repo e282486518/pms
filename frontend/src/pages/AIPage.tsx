@@ -25,7 +25,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@openuidev/react-ui/Button";
-import { api, streamChat, type StreamEventName } from "../lib/api";
+import { api, ApiError, streamChat, streamRun, type StreamEventName, type StreamEventHandler } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { copyText, fmtDateTime, groupSessions, timeAgo } from "../lib/format";
 import type { AIMessage, AISession, ToolTrace } from "../lib/types";
@@ -50,6 +50,31 @@ const STARTERS = [
 
 const QUICK_PROMPTS = ["查看我的任务", "列出待澄清需求", "查看未关闭 BUG", "新建任务：整理项目周报，项目：飞舟 PMS，负责人：AI 助手"];
 
+const ACTIVE_RUN_KEY = "pms.ai.activeRun";
+
+function readStoredActiveRun(): { runId: string; sessionId: number } | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_RUN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { runId?: unknown; sessionId?: unknown };
+    if (typeof parsed.runId === "string" && typeof parsed.sessionId === "number" && Number.isFinite(parsed.sessionId)) {
+      return { runId: parsed.runId, sessionId: parsed.sessionId };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function storeActiveRun(data: { runId: string; sessionId: number } | null): void {
+  try {
+    if (data) window.localStorage.setItem(ACTIVE_RUN_KEY, JSON.stringify(data));
+    else window.localStorage.removeItem(ACTIVE_RUN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function AIPage() {
   const { toast, invalidate, askConfirm, aiStatus, meta, isAdmin } = useApp();
   const navigate = useNavigate();
@@ -67,6 +92,7 @@ export function AIPage() {
   const [copied, setCopied] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeRunRef = useRef<{ runId: string; sessionId: number | null; lastSeq: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const handledPromptRef = useRef("");
@@ -86,6 +112,8 @@ export function AIPage() {
   const openSession = useCallback(
     async (id: number) => {
       if (abortRef.current) abortRef.current.abort();
+      activeRunRef.current = null;
+      storeActiveRun(null);
       setView("chat");
       setLoadingSession(true);
       setActiveSessionId(id);
@@ -106,6 +134,8 @@ export function AIPage() {
 
   const newChat = useCallback(() => {
     if (abortRef.current) abortRef.current.abort();
+    activeRunRef.current = null;
+    storeActiveRun(null);
     setView("chat");
     setActiveSessionId(null);
     setMessages([]);
@@ -116,6 +146,115 @@ export function AIPage() {
     focusInput();
   }, []);
 
+  const applyStreamEvent = (tempAiId: string, event: StreamEventName, data: Record<string, unknown>, seq?: number) => {
+    if (seq !== undefined && activeRunRef.current) {
+      activeRunRef.current = { ...activeRunRef.current, lastSeq: Math.max(activeRunRef.current.lastSeq, seq) };
+    }
+    if (event === "session") {
+      const newSid = Number(data.session_id);
+      const runId = typeof data.run_id === "string" ? data.run_id : "";
+      const resolvedSid = Number.isFinite(newSid) ? newSid : activeSessionRef.current;
+      if (Number.isFinite(newSid)) {
+        setActiveSessionId(newSid);
+        activeSessionRef.current = newSid;
+        if (typeof data.title === "string") {
+          const title = data.title;
+          const createdIso = new Date().toISOString();
+          setSessions((prev) => {
+            if (prev.some((s) => s.id === newSid)) return prev;
+            return [{ id: newSid, title, created_at: createdIso, updated_at: createdIso, message_count: 0 }, ...prev];
+          });
+        }
+      }
+      if (runId && resolvedSid) {
+        activeRunRef.current = { runId, sessionId: resolvedSid, lastSeq: seq ?? 0 };
+        storeActiveRun({ runId, sessionId: resolvedSid });
+      }
+      return;
+    }
+    if (event === "delta") {
+      const chunk = String(data.text ?? "");
+      if (chunk) setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + chunk } : m)));
+    } else if (event === "reasoning_delta") {
+      const chunk = String(data.text ?? "");
+      if (chunk) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempAiId ? { ...m, reasoning_content: (m.reasoning_content || "") + chunk } : m)),
+        );
+      }
+    } else if (event === "tool_start") {
+      const tr: ToolTrace = {
+        id: String(data.id ?? `t_${Date.now()}`),
+        name: String(data.name ?? ""),
+        label: String(data.label ?? data.name ?? "工具调用"),
+        arguments: (data.arguments as Record<string, unknown>) ?? {},
+        status: "running",
+        summary: "",
+      };
+      setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, tool_trace: [...m.tool_trace, tr] } : m)));
+    } else if (event === "tool_result") {
+      const id = String(data.id ?? "");
+      const ok = Boolean(data.ok);
+      const summary = String(data.summary ?? "");
+      const link = (data.link as string | null | undefined) ?? null;
+      const label = String(data.label ?? data.name ?? "工具调用");
+      const name = String(data.name ?? "");
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== tempAiId) return m;
+          const exists = m.tool_trace.some((t) => t.id === id);
+          const trace = exists
+            ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: ok ? ("success" as const) : ("error" as const), summary, link } : t))
+            : [...m.tool_trace, { id, name, label, status: ok ? ("success" as const) : ("error" as const), summary, link }];
+          return { ...m, tool_trace: trace };
+        }),
+      );
+      // 任何写操作完成后刷新页面数据（列表、看板、抽屉等）
+      invalidate();
+    } else if (event === "approval_required") {
+      const id = String(data.id ?? "");
+      const approvalId = String(data.approval_id ?? "");
+      const summary = String(data.preview ?? "");
+      const label = String(data.label ?? data.name ?? "工具调用");
+      const name = String(data.name ?? "");
+      const args = (data.arguments as Record<string, unknown>) ?? {};
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== tempAiId) return m;
+          const exists = m.tool_trace.some((t) => t.id === id);
+          const trace: ToolTrace[] = exists
+            ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: "pending" as const, summary, approval_id: approvalId, arguments: args } : t))
+            : [...m.tool_trace, { id, name, label, status: "pending" as const, summary, approval_id: approvalId, arguments: args }];
+          return { ...m, tool_trace: trace };
+        }),
+      );
+    } else if (event === "suggestions") {
+      const items = Array.isArray(data.items) ? (data.items as unknown[]).map(String) : [];
+      setSuggestions(items);
+    } else if (event === "error") {
+      const message = String(data.message ?? "AI 服务暂时不可用");
+      setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, error: message } : m)));
+    } else if (event === "cancelled" || event === "done") {
+      const msg = data.message as AIMessage | undefined;
+      if (msg) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempAiId
+              ? {
+                  ...msg,
+                  tool_trace: msg.tool_trace && msg.tool_trace.length > 0 ? msg.tool_trace : m.tool_trace,
+                  streaming: false,
+                  error: m.error,
+                }
+              : m,
+          ),
+        );
+      } else if (event === "cancelled") {
+        setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, streaming: false, status: "cancelled" } : m)));
+      }
+    }
+  };
+
   const sendMessage = async (textArg?: string, options?: { sessionId?: number | null }) => {
     const text = (textArg ?? input).trim();
     if (!text || streaming) return;
@@ -125,7 +264,17 @@ export function AIPage() {
     const tempUserId = `u_${Date.now()}`;
     const tempAiId = `a_${Date.now() + 1}`;
     const userMsg: UIMessage = { id: tempUserId, session_id: sid ?? 0, role: "user", content: text, tool_trace: [], created_at: nowIso, streaming: false };
-    const aiMsg: UIMessage = { id: tempAiId, session_id: sid ?? 0, role: "assistant", content: "", reasoning_content: "", tool_trace: [], created_at: nowIso, streaming: true };
+    const aiMsg: UIMessage = {
+      id: tempAiId,
+      session_id: sid ?? 0,
+      role: "assistant",
+      content: "",
+      reasoning_content: "",
+      tool_trace: [],
+      created_at: nowIso,
+      streaming: true,
+      status: "completed",
+    };
 
     setMessages((prev) => [...(isCurrentThread ? prev : []), userMsg, aiMsg]);
     setInput("");
@@ -135,136 +284,185 @@ export function AIPage() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    activeRunRef.current = null;
 
-    const applyDelta = (chunk: string) => {
-      setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + chunk } : m)));
+    let finished = false;
+    const onEvent: StreamEventHandler = (event, data, seq) => {
+      if (event === "done" || event === "cancelled") finished = true;
+      applyStreamEvent(tempAiId, event, data, seq);
     };
 
     try {
       await streamChat(
         { session_id: options?.sessionId === undefined ? (sid ?? undefined) : (options?.sessionId ?? undefined), message: text },
-        (event: StreamEventName, data: Record<string, unknown>) => {
-          if (event === "session") {
-            const newSid = Number(data.session_id);
-            if (Number.isFinite(newSid)) {
-              setActiveSessionId(newSid);
-              activeSessionRef.current = newSid;
-              if (typeof data.title === "string") {
-                const title = data.title;
-                setSessions((prev) => {
-                  if (prev.some((s) => s.id === newSid)) return prev;
-                  return [{ id: newSid, title, created_at: nowIso, updated_at: nowIso, message_count: 0 }, ...prev];
-                });
-              }
-            }
-          } else if (event === "delta") {
-            const chunk = String(data.text ?? "");
-            if (chunk) applyDelta(chunk);
-          } else if (event === "reasoning_delta") {
-            const chunk = String(data.text ?? "");
-            if (chunk) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === tempAiId ? { ...m, reasoning_content: (m.reasoning_content || "") + chunk } : m)),
-              );
-            }
-          } else if (event === "tool_start") {
-            const tr: ToolTrace = {
-              id: String(data.id ?? `t_${Date.now()}`),
-              name: String(data.name ?? ""),
-              label: String(data.label ?? data.name ?? "工具调用"),
-              arguments: (data.arguments as Record<string, unknown>) ?? {},
-              status: "running",
-              summary: "",
-            };
-            setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, tool_trace: [...m.tool_trace, tr] } : m)));
-          } else if (event === "tool_result") {
-            const id = String(data.id ?? "");
-            const ok = Boolean(data.ok);
-            const summary = String(data.summary ?? "");
-            const link = (data.link as string | null | undefined) ?? null;
-            const label = String(data.label ?? data.name ?? "工具调用");
-            const name = String(data.name ?? "");
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== tempAiId) return m;
-                const exists = m.tool_trace.some((t) => t.id === id);
-                const trace = exists
-                  ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: ok ? ("success" as const) : ("error" as const), summary, link } : t))
-                  : [...m.tool_trace, { id, name, label, status: ok ? ("success" as const) : ("error" as const), summary, link }];
-                return { ...m, tool_trace: trace };
-              }),
-            );
-            // 任何写操作完成后刷新页面数据（列表、看板、抽屉等）
-            invalidate();
-          } else if (event === "approval_required") {
-            const id = String(data.id ?? "");
-            const approvalId = String(data.approval_id ?? "");
-            const summary = String(data.preview ?? "");
-            const label = String(data.label ?? data.name ?? "工具调用");
-            const name = String(data.name ?? "");
-            const args = (data.arguments as Record<string, unknown>) ?? {};
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== tempAiId) return m;
-                const exists = m.tool_trace.some((t) => t.id === id);
-                const trace: ToolTrace[] = exists
-                  ? m.tool_trace.map((t) => (t.id === id ? { ...t, status: "pending" as const, summary, approval_id: approvalId, arguments: args } : t))
-                  : [...m.tool_trace, { id, name, label, status: "pending" as const, summary, approval_id: approvalId, arguments: args }];
-                return { ...m, tool_trace: trace };
-              }),
-            );
-          } else if (event === "suggestions") {
-            const items = Array.isArray(data.items) ? (data.items as unknown[]).map(String) : [];
-            setSuggestions(items);
-          } else if (event === "error") {
-            const message = String(data.message ?? "AI 服务暂时不可用");
-            setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, error: message } : m)));
-          } else if (event === "done") {
-            const msg = data.message as AIMessage | undefined;
-            if (msg) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === tempAiId
-                    ? {
-                        ...msg,
-                        tool_trace: msg.tool_trace && msg.tool_trace.length > 0 ? msg.tool_trace : m.tool_trace,
-                        streaming: false,
-                        error: m.error,
-                      }
-                    : m,
-                ),
-              );
-            }
-          }
-        },
+        onEvent,
         controller.signal,
       );
+      // 断线自动重连：连接中断但未收到最终事件时，用 run_id + 已接收序号续传（最多 3 次）
+      const getActiveRun = () =>
+        activeRunRef.current as { runId: string; sessionId: number | null; lastSeq: number } | null;
+      let attempts = 0;
+      while (!finished && getActiveRun() && !controller.signal.aborted && attempts < 3) {
+        attempts += 1;
+        await new Promise((resolve) => window.setTimeout(resolve, 700 * attempts));
+        const run = getActiveRun();
+        if (!run) break;
+        try {
+          await streamRun(run.runId, run.lastSeq, onEvent, controller.signal);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            finished = true;
+            break;
+          }
+        }
+      }
+      const pendingRun = getActiveRun();
+      if (!finished && pendingRun && !controller.signal.aborted) {
+        // 重连失败：回退到会话详情（后台任务可能已完成并落库）
+        const reloadId = pendingRun.sessionId ?? activeSessionRef.current;
+        if (reloadId) {
+          try {
+            const detail = await api.ai.session(reloadId);
+            setMessages(detail.messages.map((m) => ({ ...m, streaming: false })));
+            finished = true;
+          } catch {
+            /* ignore */
+          }
+        }
+      }
     } catch (err) {
       const message = errorMessage(err);
       setMessages((prev) => prev.map((m) => (m.id === tempAiId ? { ...m, streaming: false, error: message } : m)));
     } finally {
       setMessages((prev) =>
         prev.map((m) => {
-          if (m.id !== tempAiId) return m;
-          const content = m.content || (m.error ? `抱歉，AI 服务暂时不可用：${m.error}` : "（未收到回复，请重试）");
+          if (m.id !== tempAiId || !m.streaming) return m;
+          const content =
+            m.content ||
+            (m.status === "cancelled"
+              ? "（已取消生成）"
+              : m.error
+                ? `抱歉，AI 服务暂时不可用：${m.error}`
+                : "（未收到回复，请重试）");
           return { ...m, content, streaming: false };
         }),
       );
       setStreaming(false);
       abortRef.current = null;
+      if (finished) {
+        activeRunRef.current = null;
+        storeActiveRun(null);
+      }
       void refreshSessions();
       invalidate();
       focusInput();
     }
   };
 
-  // 首次进入：加载会话列表；支持 ?session=ID 直接打开历史会话
+  /** 刷新 / 重新进入页面后恢复正在进行的 AI 回复（断线重连）。 */
+  const resumeActiveRun = async (): Promise<boolean> => {
+    const stored = readStoredActiveRun();
+    if (!stored) return false;
+    try {
+      const info = await api.ai.runStatus(stored.runId);
+      const detail = await api.ai.session(stored.sessionId);
+      setView("chat");
+      setActiveSessionId(stored.sessionId);
+      activeSessionRef.current = stored.sessionId;
+      if (info.status !== "running") {
+        setMessages(detail.messages.map((m) => ({ ...m, streaming: false })));
+        activeRunRef.current = null;
+        storeActiveRun(null);
+        return true;
+      }
+      const tempAiId = `a_resume_${Date.now()}`;
+      const placeholder: UIMessage = {
+        id: tempAiId,
+        session_id: stored.sessionId,
+        role: "assistant",
+        content: "",
+        reasoning_content: "",
+        tool_trace: [],
+        created_at: new Date().toISOString(),
+        streaming: true,
+        status: "completed",
+      };
+      setMessages([...detail.messages.map((m) => ({ ...m, streaming: false })), placeholder]);
+      setStreaming(true);
+      setLoadingSession(false);
+      activeRunRef.current = { runId: stored.runId, sessionId: stored.sessionId, lastSeq: 0 };
+      const controller = new AbortController();
+      abortRef.current = controller;
+      let finished = false;
+      const onEvent: StreamEventHandler = (event, data, seq) => {
+        if (event === "done" || event === "cancelled") finished = true;
+        applyStreamEvent(tempAiId, event, data, seq);
+      };
+      try {
+        await streamRun(stored.runId, 0, onEvent, controller.signal);
+        let attempts = 0;
+        while (!finished && !controller.signal.aborted && attempts < 3) {
+          attempts += 1;
+          await new Promise((resolve) => window.setTimeout(resolve, 700 * attempts));
+          const run = activeRunRef.current;
+          if (!run) break;
+          try {
+            await streamRun(run.runId, run.lastSeq, onEvent, controller.signal);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 404) {
+              finished = true;
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          try {
+            const latest = await api.ai.session(stored.sessionId);
+            setMessages(latest.messages.map((m) => ({ ...m, streaming: false })));
+            finished = true;
+          } catch {
+            /* ignore */
+          }
+        }
+      } finally {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== tempAiId || !m.streaming) return m;
+            const content =
+              m.content ||
+              (m.status === "cancelled" ? "（已取消生成）" : "（连接已中断，回复可能已在后台完成，请刷新会话）");
+            return { ...m, content, streaming: false };
+          }),
+        );
+        setStreaming(false);
+        abortRef.current = null;
+        if (finished) {
+          activeRunRef.current = null;
+          storeActiveRun(null);
+        }
+        void refreshSessions();
+        invalidate();
+      }
+      return true;
+    } catch {
+      activeRunRef.current = null;
+      storeActiveRun(null);
+      return false;
+    }
+  };
+
+  // 首次进入：加载会话列表；优先恢复未完成的运行（断线重连），否则支持 ?session=ID 打开历史会话
   useEffect(() => {
     void refreshSessions();
-    const sid = searchParams.get("session");
-    if (sid && /^\d+$/.test(sid) && !searchParams.get("prompt")) {
-      void openSession(Number(sid));
-    }
+    void (async () => {
+      const resumed = await resumeActiveRun();
+      if (resumed) return;
+      const sid = searchParams.get("session");
+      if (sid && /^\d+$/.test(sid) && !searchParams.get("prompt")) {
+        void openSession(Number(sid));
+      }
+    })();
     return () => {
       abortRef.current?.abort();
     };
@@ -318,6 +516,12 @@ export function AIPage() {
   }, [input]);
 
   const stop = () => {
+    const run = activeRunRef.current;
+    if (run?.runId) {
+      // 通知后端取消后台生成：保留已生成内容并写入取消记录；事件流会收到 cancelled 事件
+      void api.ai.cancelRun(run.runId).catch(() => abortRef.current?.abort());
+      return;
+    }
     abortRef.current?.abort();
   };
 
@@ -798,7 +1002,9 @@ function MessageItem({
       <div className="msg-body">
         <div className="msg-name-row">
           <span className="msg-name">小舟</span>
-          <span className="msg-time">{message.streaming ? "正在回复…" : fmtDateTime(message.created_at)}</span>
+          <span className="msg-time" style={message.status === "cancelled" ? { color: "var(--red)" } : undefined}>
+            {message.streaming ? "正在回复…" : message.status === "cancelled" ? "已取消" : fmtDateTime(message.created_at)}
+          </span>
         </div>
         <ThinkingBlock text={reasoning} live={Boolean(message.streaming) && !hasContent} />
         <ToolTraceBlock trace={message.tool_trace} live={Boolean(message.streaming)} messageId={message.id} onApproval={onApproval} />
@@ -811,6 +1017,10 @@ function MessageItem({
         {hasContent ? (
           <div className={`msg-content ${message.streaming ? "streaming" : ""}`}>
             <Markdown text={message.content} />
+          </div>
+        ) : message.status === "cancelled" ? (
+          <div className="muted" style={{ fontSize: 12 }}>
+            已取消生成，未产生回复内容。
           </div>
         ) : message.streaming && !reasoning ? (
           <div className="thinking-dots" aria-label="小舟正在思考">

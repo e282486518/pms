@@ -185,6 +185,13 @@ def is_ignored(method: str, path: str) -> bool:
     return any(m == upper and pattern.match(path or "") for m, pattern in _IGNORED_PATTERNS)
 
 
+def mark_recorded() -> None:
+    """标记当前请求已显式记录审计（用于抑制中间件兜底日志）。"""
+    ctx = current_request_var.get()
+    if ctx is not None:
+        ctx.recorded = True
+
+
 def record_fallback(ctx: RequestAudit, *, action: str, category: str, detail: str, status_code: int) -> None:
     """中间件兜底写入：当写请求未命中任何显式审计入口时记录一条通用操作日志。"""
     from ..database import SessionLocal

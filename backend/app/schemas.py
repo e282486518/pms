@@ -559,6 +559,7 @@ class AIMessageOut(BaseModel):
     content: str
     reasoning_content: str = ""
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
+    status: str = "completed"
     created_at: UTCDateTime
 
 
@@ -575,6 +576,19 @@ class ChatRequest(BaseModel):
     session_id: int | None = Field(default=None, description="会话 ID；为空时自动创建新会话")
     message: str = Field(min_length=1, max_length=8000)
     context: ChatContext | None = None
+
+
+class RunStatusOut(BaseModel):
+    run_id: str
+    session_id: int
+    status: Literal["running", "done", "cancelled", "error"]
+    last_seq: int = 0
+
+
+class RunCancelOut(BaseModel):
+    ok: bool = True
+    run_id: str
+    status: str
 
 
 class ApprovalDecisionRequest(BaseModel):

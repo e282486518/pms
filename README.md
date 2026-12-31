@@ -31,7 +31,7 @@
 | **需求** | 默认只看**当前登录成员负责**的需求（可切换负责人查看全部）、列表分页（20 / 50 / 100）；项目 / 状态 / 优先级 / 负责人筛选 + 搜索、新建 / 编辑 / 删除、Markdown 描述、验收标准清单、关联任务进度、评论；一键触发 **AI 澄清** 与 **拆解为任务** |
 | **任务** | 默认只看当前登录成员负责的任务；看板（拖拽改状态）与列表双视图、每页 20 条分页（20 / 50 / 100）、多条件筛选、任务详情抽屉（描述、完成标准、完成说明、工时、标签、评论）、快捷状态流转、**让 AI 完成** |
 | **BUG** | 默认只看当前登录成员负责的 BUG；严重程度 / 状态 / 优先级 / 负责人筛选与搜索、每页 20 条分页、提交与编辑、复现步骤、环境、解决方案、评论、确认 → 解决 → 关闭 → 重新激活 |
-| **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；**会话按成员隔离**；工具调用时间线可视化 |
+| **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；**会话按成员隔离**；工具调用时间线可视化；支持停止生成（保留已生成内容并标记「已取消」）、SSE 断线自动重连与刷新后恢复进行中的回复 |
 | **模型配置（仅管理员）** | 管理员在「AI 助手 → 模型设置」配置 DeepSeek / OpenAI / 通义千问 / 自定义 OpenAI 兼容服务，测试连接、清除 Key；**全局生效，所有成员默认共用该模型**；Key 仅保存在服务端且永不回显明文；普通成员只看到当前模型名称 |
 | **API 接入** | 为外部 AI 编程助手生成 API 令牌，提供「读取任务 → 认领 → 提交完成说明」的 Agent API、接入指南、能力清单与可复制的提示词 / curl 示例 |
 | **操作日志（仅管理员）** | 登录、项目 / 需求 / 任务 / BUG / 评论变更、成员管理、模型设置、API 令牌、上传、附件与外部 Agent 操作全部写入审计日志；支持分类筛选、关键词搜索与分页，仅管理员可见（侧栏「管理 → 操作日志」） |
@@ -240,7 +240,16 @@ python -m app.seed --reset
 | `approval_required` | 高风险工具需要人工确认（`approval_id`、工具名、参数与影响预览），前端渲染「确认执行 / 取消」审批卡片 |
 | `suggestions` | 快捷回复建议（如「生成任务」「开始执行」） |
 | `error` | 可读错误信息（鉴权 / 连接 / 超时 / 模型返回错误等） |
+| `cancelled` | 用户停止生成：已持久化的部分回复（`status=cancelled`，工具轨迹中运行中的步骤标记为 cancelled）与会话信息 |
 | `done` | 已持久化的最终消息（含工具时间线）与会话信息 |
+
+**断线重连与取消记录：**
+
+- 每条 SSE 事件都带 `id: <序号>`；`session` 事件额外返回 `run_id`。生成在服务端后台任务中执行，客户端断开不会中止生成，完成后仍会持久化消息。
+- `GET /api/ai/runs/{run_id}` 查询运行状态（`running / done / cancelled / error`）与最大序号；`GET /api/ai/runs/{run_id}/stream?after=<序号>`（或 `Last-Event-ID` 请求头）从断点回放 / 续订事件流。
+- 前端在连接异常中断时自动用 `run_id + lastSeq` 重连续传（最多 3 次）；页面刷新后若存在未完成运行，会先查询运行状态并重连事件流恢复进行中的回复。
+- `POST /api/ai/runs/{run_id}/cancel` 取消后台生成：已生成文本与工具轨迹保存为 `status=cancelled` 的助手消息，并写入操作审计日志「取消 AI 对话」；会话详情展示「已取消」标记。
+- 运行事件缓冲保存在进程内存中（保留约 10 分钟，适用于单进程部署）；服务重启或多 worker 下未完成运行无法回放，前端会回退为加载已持久化的会话详情。
 
 会话与消息持久化在 `ai_sessions` / `ai_messages`（按 `user_id` 归属当前登录成员），页面刷新或从左侧会话列表进入均可回看完整的工具调用记录。`/api/ai/chat` 与其他业务接口一样需要登录 `Authorization: Bearer <token>`。
 
@@ -313,7 +322,7 @@ curl -s -X POST "$BASE/api/auth/login" -H "Content-Type: application/json" \
 | 需求 | `GET/POST /api/requirements`、`GET/PATCH/DELETE /api/requirements/{id}`、`GET/POST /api/requirements/{id}/comments` |
 | 任务 | `GET/POST /api/tasks`、`GET/PATCH/DELETE /api/tasks/{id}`、`GET/POST /api/tasks/{id}/comments`（列表 `status=active` 表示未取消，供看板分页） |
 | BUG | `GET/POST /api/bugs`、`GET/PATCH/DELETE /api/bugs/{id}`、`GET/POST /api/bugs/{id}/comments` |
-| AI | `POST /api/ai/chat`（SSE）、`GET/POST /api/ai/sessions`、`GET/PATCH/DELETE /api/ai/sessions/{id}`、`GET /api/ai/status`（全部成员）；`GET/PUT /api/ai/settings`、`POST /api/ai/settings/test`（**仅管理员**） |
+| AI | `POST /api/ai/chat`（SSE）、`GET/POST /api/ai/sessions`、`GET/PATCH/DELETE /api/ai/sessions/{id}`、`GET /api/ai/runs/{run_id}`、`GET /api/ai/runs/{run_id}/stream`（断线重连）、`POST /api/ai/runs/{run_id}/cancel`（取消并保留部分回复）、`GET /api/ai/status`（全部成员）；`GET/PUT /api/ai/settings`、`POST /api/ai/settings/test`（**仅管理员**） |
 | 令牌 | `GET/POST /api/ai/tokens`、`DELETE /api/ai/tokens/{id}` |
 | Agent | `GET /api/agent/tasks`、`GET /api/agent/tasks/{id}`、`POST /api/agent/tasks/{id}/claim|complete|comment`（`X-API-Key`） |
 
@@ -373,7 +382,7 @@ pms/
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
 │   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / attachments / notifications / agent / common（共享评论路由）
-│   ├── tests/                 # pytest 端到端测试（8 个文件、35 项）
+│   ├── tests/                 # pytest 端到端测试（9 个文件、37 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
@@ -423,7 +432,7 @@ pms/
 | `bugs` | project_id, requirement_id, task_id, title, description, steps, environment, severity, priority, status, reporter_id, assignee_id, resolution, resolved_at | 缺陷 |
 | `comments` | entity_type + entity_id, user_id, content | 需求 / 任务 / BUG / 项目评论（多态） |
 | `activities` | entity_type + entity_id, project_id, actor_id, action, detail | 协作动态 |
-| `ai_sessions` / `ai_messages` | user_id, title, context(JSON) / role, content, tool_trace(JSON) | AI 会话按成员隔离；`context` 保存该成员本地向导状态 |
+| `ai_sessions` / `ai_messages` | user_id, title, context(JSON) / role, content, reasoning_content, tool_trace(JSON), status(completed/cancelled/error) | AI 会话按成员隔离；`context` 保存该成员本地向导状态；`status=cancelled` 表示用户取消并保留部分回复 |
 | `ai_settings` | base_url, api_key, model | 全局模型配置（单行）；仅管理员可读写，保存后所有成员共用 |
 | `api_tokens` | created_by_id, name, prefix, token_hash(唯一), last_used_at, revoked_at | 外部 Agent 令牌（SHA-256 哈希）；`me` 解析为令牌创建者 |
 | `audit_logs` | created_at, user_id, user_name, category, action, detail, entity_type/id, method, path, status_code, ip, request_id | 操作审计日志；记录登录、业务操作、管理员操作与兜底写请求，仅管理员可查询 |
@@ -477,7 +486,7 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 35 passed（8 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 37 passed（9 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
 #            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
@@ -486,7 +495,8 @@ python -m pytest -q
 #            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计 /
 #            健康检查数据库探测 / 项目列表分页与统计 / 项目轻量选项接口 / 看板列表与统计一致性 / AI 会话消息数聚合 /
 #            Agent 令牌 last_used_at 写库节流 / 附件上传、列表、下载与删除 / 附件白名单与大小限制 / 删除实体级联清理附件 /
-#            @提及解析（中文姓名、跳过 AI）/ 评论通知（提及优先去重、负责人提醒）/ 未读数量与标记已读、越权隔离
+#            @提及解析（中文姓名、跳过 AI）/ 评论通知（提及优先去重、负责人提醒）/ 未读数量与标记已读、越权隔离 /
+#            SSE 事件序号与 run 回放（断线重连）/ 运行归属隔离 / 取消保留部分回复并写入取消审计
 
 # 前端类型检查与构建
 cd frontend
@@ -510,6 +520,7 @@ npm run build
 - BUG 列表统计由后端聚合返回，分页不改变统计、筛选条件同步生效；项目详情页需求 / 任务 / BUG 改为服务端分页
 - 附件：上传到阿里云 OSS 并关联项目 / 需求 / 任务 / BUG；可列表、下载（保留原始文件名、强制 attachment）与删除；扩展名白名单与 50MB 限制；操作写入动态与操作日志；删除实体时级联清理附件记录
 - 站内通知：评论中 `@姓名` 提及成员或评论实体时通知相关负责人（不通知自己与 AI）；通知列表 / 未读数 / 单条已读 / 全部已读按成员隔离；标记已读不产生操作审计日志
+- AI 对话容错：SSE 事件带连续序号与 `run_id`；运行状态 / 事件回放 / 取消接口按成员隔离；取消生成会保留部分回复并标记 `status=cancelled`，写入「取消 AI 对话」操作日志
 
 ## 设计取舍与后续路线
 
@@ -518,7 +529,7 @@ npm run build
 - 六个模块、一套状态机；去掉产品 / 计划 / 发布 / 测试单 / 文档 / 组织管理等重模块。
 - 单工作区；权限只做「管理员 / 普通成员」两级，不引入细粒度项目角色或 RBAC 矩阵。目前仅「成员管理」「操作日志」与「模型配置」为管理员专属，其余业务功能对全部登录成员开放。
 - 不开放注册，成员由管理员线下开通；密码按需求以明文存储（小团队内部工具），接口响应不返回密码字段。
-- 评论为扁平结构，无附件与 @ 提醒；动态只保留最近协作事件；不使用 WebSocket，页面在写操作后主动刷新。
+- 评论为扁平结构（无多层回复），支持附件与 @ 提及站内通知；动态只保留最近协作事件；不使用 WebSocket，页面在写操作后主动刷新。
 - 列表分页由后端 `limit/offset` 驱动，前端默认每页 20 条、可选 20 / 50 / 100；项目详情内的需求 / 任务 / BUG 列表同样为服务端分页，仅在对应标签页激活时加载当前页。
 - 本地模式是确定性的规则向导，不追求开放式闲聊；需要自由对话时由管理员配置任意 OpenAI 兼容模型即可，所有成员共用。
 - 模型配置为实例级全局配置（单行 `ai_settings` + 环境变量兜底），不是成员级个人配置。

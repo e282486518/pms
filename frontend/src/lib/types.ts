@@ -330,6 +330,7 @@ export interface AIMessage {
   content: string;
   reasoning_content?: string;
   tool_trace: ToolTrace[];
+  status?: "completed" | "cancelled" | "error" | string;
   created_at: string;
 }
 

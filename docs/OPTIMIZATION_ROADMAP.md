@@ -49,7 +49,7 @@
 - 任务拖拽变更状态无并发冲突保护（多人同时操作会静默覆盖），可加 `updated_at` 乐观锁。
 - 站内通知与评论 @ 提及已支持；后续可扩展外部通知渠道（飞书 / 邮件 / Webhook）、通知偏好设置。
 - 需求父子拆分、迭代与里程碑、工时报表。
-- SSE 对话断线重连 / 取消记录；长任务后台执行队列（当前单轮最多 50 步请求内同步跑完）。
+- 长任务后台执行队列（当前单轮最多 50 步仍在单次后台任务内顺序执行，尚未支持多任务队列 / 持久化）；AI 运行事件缓冲在进程内存中，多 worker 或进程重启后无法回放未完成的运行。
 - AI 操作日志可按会话或工具维度进一步筛选、导出。
 - MCP Server 封装，复用现有工具定义让本地编程助手零配置接入。
 - 基于 OpenUI Lang 的生成式报表 / 仪表盘。
@@ -69,4 +69,5 @@
 | 16 | 部署增强（健康检查与文档） | `/api/health` 增加数据库 `SELECT 1` 探测（失败返回 503）；新增 `docs/DEPLOYMENT.md`（Nginx HTTPS 反向代理、SSE 配置、日志采集 / 集中日志示例）；`Dockerfile` 支持代理头解析真实客户端 IP；`docker-compose.yml` 增加日志卷与轮转 |
 | 14 | 消除重复代码 | 后端抽取 `routers/common.py` 的 `register_comment_routes` 供四类资源复用；前端抽取 `useServerPagedList`、`useProjectOptions`、`useEnumOptions`、`useAssigneeOptions` 与 `NoAccessCard`，重构需求 / 任务 / BUG / 成员 / 项目详情页面 |
 | 17 | 文档同步 | README 测试数量、模块结构、数据模型与 Docker 部署说明同步更新 |
+| AI 容错 | SSE 断线重连与取消记录 | 对话生成改为后台任务 + 事件缓冲（`services/ai_runs.py`），SSE 事件带 `id` 序号与 `run_id`；新增运行状态 / 重连事件流 / 取消接口；`ai_messages.status` 支持 `cancelled` 并保留部分回复与工具轨迹；取消写入操作审计日志；前端断线自动续传、刷新后恢复进行中的回复、停止生成改为调用取消接口 |
 | Docker | 容器化部署 | 新增多阶段 `Dockerfile`（Node 构建前端 + Python 运行后端）、`.dockerignore`、`docker-compose.yml` |

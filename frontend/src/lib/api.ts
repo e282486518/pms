@@ -374,14 +374,75 @@ export const api = {
       request<ApprovalResult>(`/api/ai/approvals/${approvalId}/approve`, { method: "POST", body: JSON.stringify({ session_id: sessionId }) }),
     rejectApproval: (sessionId: number, approvalId: string) =>
       request<ApprovalResult>(`/api/ai/approvals/${approvalId}/reject`, { method: "POST", body: JSON.stringify({ session_id: sessionId }) }),
+    runStatus: (runId: string) =>
+      request<{ run_id: string; session_id: number; status: "running" | "done" | "cancelled" | "error"; last_seq: number }>(
+        `/api/ai/runs/${encodeURIComponent(runId)}`,
+      ),
+    cancelRun: (runId: string) =>
+      request<{ ok: boolean; run_id: string; status: string }>(`/api/ai/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
   },
 };
 
-export type StreamEventName = "session" | "delta" | "reasoning_delta" | "tool_start" | "tool_result" | "approval_required" | "suggestions" | "error" | "done";
+export type StreamEventName =
+  | "session"
+  | "delta"
+  | "reasoning_delta"
+  | "tool_start"
+  | "tool_result"
+  | "approval_required"
+  | "suggestions"
+  | "error"
+  | "cancelled"
+  | "done";
+
+export type StreamEventHandler = (event: StreamEventName, data: Record<string, unknown>, seq?: number) => void;
+
+async function consumeSse(res: Response, onEvent: StreamEventHandler): Promise<void> {
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  const handleBlock = (block: string) => {
+    let eventName = "message";
+    let eventId: number | undefined;
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("id:")) {
+        const raw = line.slice(3).trim();
+        if (/^\d+$/.test(raw)) eventId = Number(raw);
+      } else if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!dataLines.length) return;
+    try {
+      const data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      onEvent(eventName as StreamEventName, data, eventId);
+    } catch {
+      /* ignore malformed event */
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let idx = buffer.indexOf("\n\n");
+      while (idx !== -1) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (block.trim()) handleBlock(block);
+        idx = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim()) handleBlock(buffer);
+  } catch (err) {
+    if ((err as Error).name !== "AbortError") throw err;
+  }
+}
 
 export async function streamChat(
   payload: { session_id?: number | null; message: string; context?: { entity_type?: string; entity_id?: number } },
-  onEvent: (event: StreamEventName, data: Record<string, unknown>) => void,
+  onEvent: StreamEventHandler,
   signal?: AbortSignal,
 ): Promise<void> {
   let res: Response;
@@ -407,39 +468,31 @@ export async function streamChat(
     }
     throw new ApiError(message, res.status);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  const handleBlock = (block: string) => {
-    let eventName = "message";
-    const dataLines: string[] = [];
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event:")) eventName = line.slice(6).trim();
-      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
-    }
-    if (!dataLines.length) return;
-    try {
-      const data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-      onEvent(eventName as StreamEventName, data);
-    } catch {
-      /* ignore malformed event */
-    }
-  };
+  await consumeSse(res, onEvent);
+}
+
+/** 断线重连：从 after 序号之后重新订阅运行事件（后台生成不被中断）。 */
+export async function streamRun(runId: string, after: number, onEvent: StreamEventHandler, signal?: AbortSignal): Promise<void> {
+  let res: Response;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-      let idx = buffer.indexOf("\n\n");
-      while (idx !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        if (block.trim()) handleBlock(block);
-        idx = buffer.indexOf("\n\n");
-      }
-    }
-    if (buffer.trim()) handleBlock(buffer);
+    res = await fetch(`/api/ai/runs/${encodeURIComponent(runId)}/stream?after=${Math.max(0, Math.floor(after))}`, {
+      headers: { ...authHeaders() },
+      signal,
+    });
   } catch (err) {
-    if ((err as Error).name !== "AbortError") throw err;
+    if ((err as Error).name === "AbortError") return;
+    throw new ApiError("无法连接到后端服务，请确认服务已启动。", 0);
   }
+  if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+  if (!res.ok || !res.body) {
+    let message = `重连对话失败（${res.status}）`;
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === "string") message = data.detail;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(message, res.status);
+  }
+  await consumeSse(res, onEvent);
 }

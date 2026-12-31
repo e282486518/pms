@@ -72,6 +72,9 @@ def init_db() -> None:
                     conn.execute(text("UPDATE ai_messages SET reasoning_content = '' WHERE reasoning_content IS NULL"))
                 else:
                     conn.execute(text("ALTER TABLE ai_messages ADD COLUMN reasoning_content TEXT NOT NULL DEFAULT ''"))
+        if "status" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE ai_messages ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'completed'"))
     # 旧版演示库（email / is_current 结构）无法直接升级，给出明确指引
     if insp.has_table("users"):
         cols = {c["name"] for c in insp.get_columns("users")}
