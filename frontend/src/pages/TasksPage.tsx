@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Columns3, List as ListIcon, Plus, Search, Sparkles, SquareCheckBig } from "lucide-react";
 import { Button, Input } from "@openuidev/react-ui";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
-import { useDebounced, useOpenFromQuery } from "../lib/hooks";
-import { dueInfo, fmtDate, labelOf, timeAgo } from "../lib/format";
-import type { Task } from "../lib/types";
+import { useAssigneeOptions, useDebounced, useEnumOptions, useOpenFromQuery, useProjectOptions, useServerPagedList } from "../lib/hooks";
+import { dueInfo, fmtDate, timeAgo } from "../lib/format";
+import type { ListResponse, Task } from "../lib/types";
 import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
 import { TaskCard } from "../components/TaskCard";
 
@@ -27,8 +27,7 @@ export function TasksPage() {
     const saved = window.localStorage.getItem("pms.taskView");
     return saved === "list" ? "list" : "board";
   });
-  const [items, setItems] = useState<Task[]>([]);
-  const [total, setTotal] = useState(0);
+
   // 看板各列独立分页：每列单独记录当前页与数据/总数
   const [board, setBoard] = useState<Record<BoardStatus, { items: Task[]; total: number }>>({
     todo: { items: [], total: 0 },
@@ -36,9 +35,10 @@ export function TasksPage() {
     done: { items: [], total: 0 },
   });
   const [boardPages, setBoardPages] = useState<Record<BoardStatus, number>>({ todo: 1, doing: 1, done: 1 });
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [boardLoading, setBoardLoading] = useState(true);
+  const [boardFetching, setBoardFetching] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [boardReload, setBoardReload] = useState(0);
 
   const defaultAssignee = meta?.current_user.id ? String(meta.current_user.id) : "all";
   const [projectId, setProjectId] = useState("all");
@@ -48,43 +48,59 @@ export function TasksPage() {
   const [assignee, setAssignee] = useState<string>(() => defaultAssignee);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
 
-  const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  useEffect(() => {
-    api.projects
-      .list()
-      .then((res) => setProjects(res.items.map((p) => ({ id: p.id, name: p.name }))))
-      .catch(() => setProjects([]));
-  }, [version]);
+  const filterKey = JSON.stringify([projectId, status, priority, assignee, debouncedQuery]);
+
+  // 列表视图：服务端分页（翻页 / 每页条数 / 越界收敛由共享 Hook 管理）
+  const list = useServerPagedList<ListResponse<Task>>(
+    ({ limit, offset }) =>
+      api.tasks.list({
+        project_id: projectId === "all" ? undefined : Number(projectId),
+        status: status === "all" ? undefined : status,
+        priority: priority === "all" ? undefined : priority,
+        assignee: assignee === "all" ? undefined : assignee,
+        q: debouncedQuery.trim() || undefined,
+        order_by: "updated",
+        limit,
+        offset,
+      }),
+    { resetKey: `${filterKey}|${view}`, reloadKey: version, enabled: view === "list" },
+  );
+  const pageSize = list.pageSize;
 
   useEffect(() => {
     window.localStorage.setItem("pms.taskView", view);
   }, [view]);
 
-  const load = useCallback(async () => {
-    setFetching(true);
-    try {
-      const base = {
-        project_id: projectId === "all" ? undefined : Number(projectId),
-        priority: priority === "all" ? undefined : priority,
-        assignee: assignee === "all" ? undefined : assignee,
-        q: debouncedQuery.trim() || undefined,
-      };
-      if (view === "board") {
-        // 看板各列按状态分别查询、独立分页，只有当前列本页排满才需要第二页
-        const results = await Promise.all(
-          COLUMNS.map((col) =>
-            api.tasks.list({
-              ...base,
-              status: col.status,
-              order_by: "due",
-              limit: pageSize,
-              offset: (boardPages[col.status] - 1) * pageSize,
-            }),
-          ),
-        );
+  // 筛选条件变化时回到第一页
+  useEffect(() => {
+    setBoardPages((prev) => (prev.todo === 1 && prev.doing === 1 && prev.done === 1 ? prev : { todo: 1, doing: 1, done: 1 }));
+  }, [filterKey, view]);
+
+  // 看板视图：三列并行请求、独立分页
+  useEffect(() => {
+    if (view !== "board") return;
+    let cancelled = false;
+    setBoardFetching(true);
+    const base = {
+      project_id: projectId === "all" ? undefined : Number(projectId),
+      priority: priority === "all" ? undefined : priority,
+      assignee: assignee === "all" ? undefined : assignee,
+      q: debouncedQuery.trim() || undefined,
+    };
+    Promise.all(
+      COLUMNS.map((col) =>
+        api.tasks.list({
+          ...base,
+          status: col.status,
+          order_by: "due",
+          limit: pageSize,
+          offset: (boardPages[col.status] - 1) * pageSize,
+        }),
+      ),
+    )
+      .then((results) => {
+        if (cancelled) return;
         const next: Record<BoardStatus, { items: Task[]; total: number }> = {
           todo: { items: [], total: 0 },
           doing: { items: [], total: 0 },
@@ -94,39 +110,20 @@ export function TasksPage() {
           next[col.status] = { items: results[i].items, total: results[i].total };
         });
         setBoard(next);
-      } else {
-        const res = await api.tasks.list({
-          ...base,
-          status: status === "all" ? undefined : status,
-          order_by: "updated",
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
-        });
-        setItems(res.items);
-        setTotal(res.total);
-      }
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
-      setFetching(false);
-    }
-  }, [projectId, status, priority, assignee, debouncedQuery, view, page, pageSize, boardPages]);
-
-  useEffect(() => {
-    void load();
-  }, [load, version]);
-
-  useEffect(() => {
-    setPage(1);
-    setBoardPages((prev) => (prev.todo === 1 && prev.doing === 1 && prev.done === 1 ? prev : { todo: 1, doing: 1, done: 1 }));
-  }, [projectId, status, priority, assignee, debouncedQuery, view]);
-
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  useEffect(() => {
-    if (page > pages) setPage(pages);
-  }, [page, pages]);
+        setBoardError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) setBoardError(errorMessage(err));
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setBoardLoading(false);
+        setBoardFetching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, projectId, priority, assignee, debouncedQuery, boardPages, pageSize, version, boardReload]);
 
   // 看板某列总数减少后，把超出范围的页码收敛回最后一页
   useEffect(() => {
@@ -169,13 +166,10 @@ export function TasksPage() {
     }
   };
 
-  const projectOptions = useMemo(() => [{ value: "all", label: "全部项目" }, ...projects.map((p) => ({ value: String(p.id), label: p.name }))], [projects]);
-  const statusOptions = useMemo(() => [{ value: "all", label: "全部状态" }, ...(meta?.enums?.task_status ?? []).map((v) => ({ value: v, label: labelOf(meta, "task_status", v) }))], [meta]);
-  const priorityOptions = useMemo(() => [{ value: "all", label: "全部优先级" }, ...(meta?.enums?.priority ?? []).map((v) => ({ value: v, label: labelOf(meta, "priority", v) }))], [meta]);
-  const assigneeOptions = useMemo(
-    () => [{ value: "all", label: "全部负责人" }, ...(meta?.users ?? []).map((u) => ({ value: String(u.id), label: u.name + (u.is_ai ? "（AI）" : "") }))],
-    [meta],
-  );
+  const projectOptions = useProjectOptions(version, "全部项目");
+  const statusOptions = useEnumOptions(meta, "task_status", "task_status", "全部状态");
+  const priorityOptions = useEnumOptions(meta, "priority", "priority", "全部优先级");
+  const assigneeOptions = useAssigneeOptions(meta, "全部负责人");
 
   const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== defaultAssignee || query.trim() !== "";
   const resetFilters = () => {
@@ -184,10 +178,21 @@ export function TasksPage() {
     setPriority("all");
     setAssignee(defaultAssignee);
     setQuery("");
-    setPage(1);
   };
   const newTaskDefaults = () => (projectId !== "all" ? { project_id: Number(projectId) } : undefined);
   const aiAuto = () => navigate("/ai?prompt=" + encodeURIComponent("读取分配给 AI 的任务并自动完成") + "&auto=1");
+
+  const loading = view === "list" ? list.loading : boardLoading;
+  const fetching = view === "list" ? list.fetching : boardFetching;
+  const error = view === "list" ? list.error : boardError;
+  const retryLoad = () => {
+    if (view === "list") list.reload();
+    else setBoardReload((n) => n + 1);
+  };
+  const changePageSize = (n: number) => {
+    list.setPageSize(n);
+    setBoardPages({ todo: 1, doing: 1, done: 1 });
+  };
 
   return (
     <div className="page-scroll">
@@ -239,7 +244,7 @@ export function TasksPage() {
         {loading ? (
           <PageLoading rows={4} />
         ) : error ? (
-          <ErrorBlock message={error} onRetry={() => void load()} />
+          <ErrorBlock message={error} onRetry={retryLoad} />
         ) : view === "board" ? (
           <div className="task-board-wrap">
             <div className="task-board">
@@ -310,11 +315,7 @@ export function TasksPage() {
                         total={board[col.status].total}
                         itemLabel="个任务"
                         onPageChange={(p) => setBoardPages((prev) => ({ ...prev, [col.status]: p }))}
-                        onPageSizeChange={(n) => {
-                          setPageSize(n);
-                          setPage(1);
-                          setBoardPages({ todo: 1, doing: 1, done: 1 });
-                        }}
+                        onPageSizeChange={changePageSize}
                       />
                     </div>
                   )}
@@ -324,7 +325,7 @@ export function TasksPage() {
           </div>
         ) : (
           <div className="table-card">
-            {items.length === 0 ? (
+            {list.items.length === 0 ? (
               <EmptyState
                 icon={<SquareCheckBig size={20} />}
                 title={hasFilters ? "没有符合条件的任务" : "还没有任务"}
@@ -359,7 +360,7 @@ export function TasksPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {items.map((t) => {
+                      {list.items.map((t) => {
                         const d = dueInfo(t.due_date);
                         const done = t.status === "done" || t.status === "cancelled";
                         return (
@@ -414,15 +415,12 @@ export function TasksPage() {
                   </table>
                 </div>
                 <Pager
-                  page={page}
-                  pageSize={pageSize}
-                  total={total}
+                  page={list.page}
+                  pageSize={list.pageSize}
+                  total={list.total}
                   itemLabel="个任务"
-                  onPageChange={setPage}
-                  onPageSizeChange={(n) => {
-                    setPageSize(n);
-                    setPage(1);
-                  }}
+                  onPageChange={list.setPage}
+                  onPageSizeChange={changePageSize}
                 />
               </>
             )}

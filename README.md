@@ -25,7 +25,7 @@
 | 模块 | 能力 |
 | --- | --- |
 | **登录与账号** | 手机号 + 密码登录、退出登录、修改个人资料（姓名 / 手机号 / 密码）；**不开放自助注册**；登录态使用随机 Bearer Token（服务端保存哈希，30 天有效），多成员可同时登录 |
-| **成员与权限** | 管理员在「成员管理」中维护账号：添加成员、编辑资料、设置管理员 / 普通成员、重置密码、删除成员；两级权限——管理员可使用全部操作，普通成员看不到成员管理与模型配置；界面入口与后端接口双重校验 |
+| **成员与权限** | 管理员在「成员管理」中维护账号：添加成员、编辑资料、设置管理员 / 普通成员、重置密码、删除成员；两级权限——管理员可使用全部操作，普通成员看不到成员管理、操作日志与模型配置；界面入口与后端接口双重校验 |
 | **个人看板** | 今日问候与工作摘要、四个核心指标（待处理 / 进行中 / 今日到期 / 相关未关闭 BUG）、我的任务三列看板（支持拖拽改状态）、每日简报、我的 BUG、最近动态、项目进展（全部按当前登录成员计算） |
 | **项目** | 项目卡片与状态筛选、搜索、进度与「需求 / 任务 / BUG」统计；项目详情含概览 / 需求 / 任务 / BUG / 动态五个标签页、状态分布图、编辑与删除 |
 | **需求** | 默认只看**当前登录成员负责**的需求（可切换负责人查看全部）、列表分页（20 / 50 / 100）；项目 / 状态 / 优先级 / 负责人筛选 + 搜索、新建 / 编辑 / 删除、Markdown 描述、验收标准清单、关联任务进度、评论；一键触发 **AI 澄清** 与 **拆解为任务** |
@@ -34,6 +34,7 @@
 | **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；**会话按成员隔离**；工具调用时间线可视化 |
 | **模型配置（仅管理员）** | 管理员在「AI 助手 → 模型设置」配置 DeepSeek / OpenAI / 通义千问 / 自定义 OpenAI 兼容服务，测试连接、清除 Key；**全局生效，所有成员默认共用该模型**；Key 仅保存在服务端且永不回显明文；普通成员只看到当前模型名称 |
 | **API 接入** | 为外部 AI 编程助手生成 API 令牌，提供「读取任务 → 认领 → 提交完成说明」的 Agent API、接入指南、能力清单与可复制的提示词 / curl 示例 |
+| **操作日志（仅管理员）** | 登录、项目 / 需求 / 任务 / BUG / 评论变更、成员管理、模型设置、API 令牌、上传与外部 Agent 操作全部写入审计日志；支持分类筛选、关键词搜索与分页，仅管理员可见（侧栏「管理 → 操作日志」） |
 | **全局体验** | `Ctrl/⌘ + K` 全局搜索与「问小舟」、顶栏快速新建、Toast 提示、确认弹窗、响应式布局（1180px 以下侧栏收起为图标栏） |
 
 ## 界面预览
@@ -92,6 +93,31 @@ start.bat
 
 > 启动脚本会优先使用 `.venv` 或 `backend/.venv` 中的 Python；若缺少依赖会给出安装提示；若 `frontend/dist` 不存在会自动安装并构建前端。
 
+### Docker 部署
+
+仓库提供多阶段 `Dockerfile`（Node 阶段构建前端，Python 阶段运行后端）、`.dockerignore` 与 `docker-compose.yml`：
+
+```bash
+# 可选：先准备配置文件（不配置也能以 SQLite + 本地 AI 模式运行）
+cp backend/.env.example backend/.env
+
+# 方式一：docker compose（推荐）
+docker compose up -d --build
+
+# 方式二：直接构建与运行
+docker build -t feizhou-pms .
+docker run -d --name feizhou-pms -p 8000:8000 \
+  -v pms-data:/app/backend/data \
+  -e APP_TZ=Asia/Shanghai \
+  feizhou-pms
+```
+
+启动后访问 <http://127.0.0.1:8000>。说明：
+
+- 默认使用容器内 SQLite（数据卷 `pms-data` 挂载到 `/app/backend/data` 持久化）；生产建议通过 `DATABASE_URL` 指向 MySQL。
+- 通过 `-e` 或 `docker-compose.yml` 注入 `LLM_API_KEY`、`OSS_*`、`LOG_LEVEL`、`LOG_FILE` 等环境变量；`backend/.env` 不会被烘焙进镜像。
+- 镜像内置 `HEALTHCHECK`（探测 `/api/health`）。
+
 ### 可选：前端开发模式
 
 后端运行在 `8000` 端口时：
@@ -124,6 +150,8 @@ python -m app.seed --reset
 | `LLM_MODEL` | `deepseek-chat` | 模型名称 |
 | `APP_TZ` | `Asia/Shanghai` | 业务时区，用于「今天 / 逾期」等日期计算 |
 | `CORS_ORIGINS` | `*` | 允许的跨域来源，逗号分隔 |
+| `LOG_LEVEL` | `INFO` | 运行日志级别（控制台始终输出） |
+| `LOG_FILE` | 空 | 设置后同时写入日志文件（相对路径基于 `backend/`） |
 
 ## 5 分钟体验路径
 
@@ -325,35 +353,38 @@ pms/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py            # FastAPI 应用、CORS、Auth 中间件、OpenAPI 元数据、SPA 托管、/llms.txt
-│   │   ├── auth.py            # 登录会话（user_sessions）、AuthContextMiddleware、require_user / require_admin
+│   │   ├── auth.py            # 登录会话（user_sessions）、AuthContextMiddleware（请求日志/异常日志）、require_user / require_admin
+│   │   ├── logging_setup.py   # 日志格式与输出配置（控制台 + 可选 LOG_FILE）
 │   │   ├── config.py          # pydantic-settings 配置（.env / 环境变量）
 │   │   ├── database.py        # 引擎与会话（SQLite WAL / MySQL 连接池）、旧库结构检查
-│   │   ├── models.py          # SQLAlchemy 2 模型（12 张表）
+│   │   ├── models.py          # SQLAlchemy 2 模型（13 张表，含 audit_logs）
 │   │   ├── schemas.py         # Pydantic 请求/响应模型与 OpenAPI 说明
 │   │   ├── constants.py       # 枚举与中文标签
 │   │   ├── seed.py            # 演示数据（含演示账号）；python -m app.seed --reset
 │   │   ├── services/
 │   │   │   ├── ops.py         # 业务操作层（CRUD、状态流转、动态、看板、搜索、令牌）
 │   │   │   ├── accounts.py    # 成员账号管理（添加 / 编辑 / 权限保护 / 个人资料）
+│   │   │   ├── audit.py       # 管理员操作审计日志（写入、兜底记录、查询）
 │   │   │   ├── serializers.py # ORM → 响应模型
 │   │   │   ├── ai_tools.py    # 25 个 AI 工具定义与执行器
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
-│   │   └── routers/           # auth / users / core / projects / requirements / tasks / bugs / ai / agent
-│   ├── tests/                 # pytest 端到端测试（14 项）
+│   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / agent / common（共享评论路由）
+│   ├── tests/                 # pytest 端到端测试（5 个文件、24 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
 │   ├── src/
 │   │   ├── lib/               # api.ts（Token 注入、401 处理、REST + SSE 解析）、types.ts、format.ts、store.tsx、hooks.ts
 │   │   ├── components/        # Layout、ui（含 Pager）、forms、drawers、overlays、AiPanels、TaskCard、Brand
-│   │   ├── pages/             # Login / Dashboard / Projects / ProjectDetail / Requirements / Tasks / Bugs / AIPage / Users
+│   │   ├── pages/             # Login / Dashboard / Projects / ProjectDetail / Requirements / Tasks / Bugs / AIPage / Users / AuditLog
 │   │   └── styles/            # tokens / base / openui / layout / components / pages / ai / auth
 │   ├── dist/                  # 已构建产物（由 FastAPI 直接托管）
 │   └── package.json
 ├── scripts/
 │   └── migrate_to_mysql.py    # SQLite → MySQL 数据迁移脚本（保留 ID、校验行数）
 ├── start.bat / start.sh
+├── Dockerfile / .dockerignore / docker-compose.yml  # 容器化部署
 └── README.md
 ```
 
@@ -366,7 +397,8 @@ pms/
 ### 后端关键设计
 
 - **请求级登录上下文**：`AuthContextMiddleware` 解析 `Authorization: Bearer` 令牌并把当前成员 ID 写入 `request.state` 与 ContextVar。`ops.get_current_user()` 因此在 REST、SSE 流式 AI、本地向导和工具调用中都自动指向当前登录成员——「我的任务」、默认负责人、创建人 / 提交人天然正确，普通成员与管理员看到的数据也各自按身份计算；AI 会话按 `user_id` 隔离。
-- **权限双层校验**：后端通过路由依赖执行 `require_user`（登录）与 `require_admin`（仅管理员：`/api/users*`、`/api/ai/settings*`），前端同时隐藏入口（普通成员无「成员管理」导航、无「模型设置」按钮与切换入口，直接访问 `/users` 显示无权限页）。
+- **权限双层校验**：后端通过路由依赖执行 `require_user`（登录）与 `require_admin`（仅管理员：`/api/users*`、`/api/ai/settings*`、`/api/audit-logs*`），前端同时隐藏入口（普通成员无「成员管理」「操作日志」导航、无「模型设置」按钮与切换入口，直接访问 `/users` 或 `/audit-logs` 显示无权限页）。
+- **操作审计与运行日志**：登录、业务操作（经 `ops.log_activity` 自动记录）、成员管理、模型设置、令牌、上传、AI 会话与外部 Agent 操作写入 `audit_logs`；未被显式覆盖的写请求由中间件兜底记录。管理员可在「操作日志」页按分类 / 关键词筛选查询；同时服务端输出结构化请求日志、异常堆栈与 `X-Request-ID` 响应头，支持 `LOG_LEVEL` 与 `LOG_FILE` 配置。
 - **单一业务入口**：所有写入都经过 `services/ops.py`。AI 工具、外部 Agent API、REST 路由与界面共用同一套校验、状态流转、完成时间、评论与动态逻辑，不会出现「API 改了但看板没更新」的问题。
 - **AI 工具即业务能力**：`ai_tools.py` 的工具不是提示词里的假动作，而是直接调用 `ops` 的真实操作；每个工具返回统一的 `{ok, summary, data, link}`，前端据此渲染时间线并在写操作后刷新页面数据。
 - **完成说明是一等字段**：任务有 `acceptance_criteria`（完成标准）与 `completion_note`（完成说明）；AI 与外部 Agent 完成任务时必须写入说明，自动进入任务评论与动态，便于人工复核。
@@ -388,6 +420,7 @@ pms/
 | `ai_sessions` / `ai_messages` | user_id, title, context(JSON) / role, content, tool_trace(JSON) | AI 会话按成员隔离；`context` 保存该成员本地向导状态 |
 | `ai_settings` | base_url, api_key, model | 全局模型配置（单行）；仅管理员可读写，保存后所有成员共用 |
 | `api_tokens` | created_by_id, name, prefix, token_hash(唯一), last_used_at, revoked_at | 外部 Agent 令牌（SHA-256 哈希）；`me` 解析为令牌创建者 |
+| `audit_logs` | created_at, user_id, user_name, category, action, detail, entity_type/id, method, path, status_code, ip, request_id | 操作审计日志；记录登录、业务操作、管理员操作与兜底写请求，仅管理员可查询 |
 
 所有日期时间以「无时区 UTC」入库、序列化为带 `Z` 的 ISO 时间，业务日期（截止 / 今天 / 逾期）按 `APP_TZ`（默认东八区）计算，兼容 SQLite 与 MySQL。
 
@@ -436,11 +469,13 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 17 passed：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 24 passed（5 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
 #            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
-#            AI 工具审批、只读守卫与事务回滚 / 审批卡片 approve 与 reject 接口
+#            AI 工具审批、只读守卫与事务回滚 / 审批卡片 approve 与 reject 接口 /
+#            Markdown 图片内容与上传接口 / 操作日志（仅管理员、覆盖业务与登录记录、不落密码） /
+#            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计
 
 # 前端类型检查与构建
 cd frontend
@@ -460,16 +495,18 @@ npm run build
 - 本地模式 5 问需求澄清 → 创建结构化需求 → 一次生成关联任务 → 自动完成全部 AI 待办并写入可交付内容
 - 任务状态往返时 `completed_at` 正确设置与清空；删除需求后任务 / BUG 保留并解除关联
 - 模型 Key 不回显、留空不覆盖、可清除回退本地模式
+- 操作日志：管理员可查询、普通成员 403；项目 / 评论 / 登录失败 / 成员管理操作均有记录且不含密码明文
+- BUG 列表统计由后端聚合返回，分页不改变统计、筛选条件同步生效；项目详情页需求 / 任务 / BUG 改为服务端分页
 
 ## 设计取舍与后续路线
 
 **有意做的简化（相对禅道）：**
 
 - 六个模块、一套状态机；去掉产品 / 计划 / 发布 / 测试单 / 文档 / 组织管理等重模块。
-- 单工作区；权限只做「管理员 / 普通成员」两级，不引入细粒度项目角色或 RBAC 矩阵。目前仅「成员管理」与「模型配置」为管理员专属，其余业务功能对全部登录成员开放。
+- 单工作区；权限只做「管理员 / 普通成员」两级，不引入细粒度项目角色或 RBAC 矩阵。目前仅「成员管理」「操作日志」与「模型配置」为管理员专属，其余业务功能对全部登录成员开放。
 - 不开放注册，成员由管理员线下开通；密码按需求以明文存储（小团队内部工具），接口响应不返回密码字段。
 - 评论为扁平结构，无附件与 @ 提醒；动态只保留最近协作事件；不使用 WebSocket，页面在写操作后主动刷新。
-- 列表分页由后端 `limit/offset` 驱动，前端默认每页 20 条、可选 20 / 50 / 100；项目详情内的需求 / 任务 / BUG 列表使用同样的分页控件与默认值。
+- 列表分页由后端 `limit/offset` 驱动，前端默认每页 20 条、可选 20 / 50 / 100；项目详情内的需求 / 任务 / BUG 列表同样为服务端分页，仅在对应标签页激活时加载当前页。
 - 本地模式是确定性的规则向导，不追求开放式闲聊；需要自由对话时由管理员配置任意 OpenAI 兼容模型即可，所有成员共用。
 - 模型配置为实例级全局配置（单行 `ai_settings` + 环境变量兜底），不是成员级个人配置。
 - AI 工具层已补充人工审批（删除与批量拆解）与「读工具只读会话 + 写工具单工具事务回滚」；审批状态复用 `ai_sessions.context`，未引入独立审批表与数据库只读账号。若后续面向更大范围或更高风险的数据操作，可进一步扩展为数据库级只读连接与可配置审批策略。
@@ -479,6 +516,7 @@ npm run build
 - 更细粒度角色 / 项目成员权限、多工作区、通知（站内 / 飞书 / 邮件）
 - 密码哈希与登录限流、会话管理页（查看 / 踢出其他设备）
 - 附件、@ 提及、需求父子拆分、迭代与里程碑、工时报表
+- 更完整的性能与工程化优化项见 [`docs/OPTIMIZATION_ROADMAP.md`](docs/OPTIMIZATION_ROADMAP.md)（密码哈希、登录限流、异步阻塞、聚合查询、前端分包、Alembic、测试与 CI 等）
 - MCP Server 封装（复用现有工具定义），让本地编程助手零配置接入
 - 基于 OpenUI Lang 的生成式报表 / 仪表盘，让 AI 直接生成可交互的经营视图
 - 生产部署：Alembic 迁移、PostgreSQL / MySQL 高可用、对象存储与审计日志

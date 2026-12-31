@@ -6,8 +6,11 @@ import type {
   AIStatus,
   APIToken,
   APITokenCreated,
+  AuditLog,
+  AuditLogQuery,
   Bug,
   BugDetail,
+  BugList,
   Comment,
   DashboardData,
   ImageUploadResult,
@@ -275,7 +278,7 @@ export const api = {
   },
 
   bugs: {
-    list: (params?: BugQuery) => request<ListResponse<Bug>>(`/api/bugs${buildQuery(params as Record<string, unknown>)}`),
+    list: (params?: BugQuery) => request<BugList>(`/api/bugs${buildQuery(params as Record<string, unknown>)}`),
     get: (id: number) => request<BugDetail>(`/api/bugs/${id}`),
     create: (data: BugInput) => request<BugDetail>("/api/bugs", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: BugInput) => request<BugDetail>(`/api/bugs/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
@@ -290,6 +293,10 @@ export const api = {
       form.append("file", file);
       return request<ImageUploadResult>("/api/uploads/image", { method: "POST", body: form });
     },
+  },
+
+  auditLogs: {
+    list: (params?: AuditLogQuery) => request<ListResponse<AuditLog>>(`/api/audit-logs${buildQuery(params as Record<string, unknown>)}`),
   },
 
   ai: {

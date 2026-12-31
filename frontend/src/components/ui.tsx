@@ -1,7 +1,8 @@
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Info, X, XCircle } from "lucide-react";
-import { MarkDownRenderer, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui";
+import { useNavigate } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Info, ShieldAlert, X, XCircle } from "lucide-react";
+import { Button, MarkDownRenderer, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui";
 import remarkGfm from "remark-gfm";
 import { useApp } from "../lib/store";
 import { initials, labelOf } from "../lib/format";
@@ -404,4 +405,25 @@ export function ToastIcon({ tone }: { tone: "success" | "error" | "info" }) {
   if (tone === "error") return <XCircle size={16} />;
   if (tone === "info") return <Info size={16} />;
   return <CheckCircle2 size={16} />;
+}
+
+/** 管理员专属页面无权限提示（成员管理、操作日志共用） */
+export function NoAccessCard({ title = "仅管理员可访问", description }: { title?: string; description: string }) {
+  const navigate = useNavigate();
+  return (
+    <div className="page-scroll">
+      <div className="page">
+        <div className="card no-access-card">
+          <span className="no-access-icon">
+            <ShieldAlert size={24} />
+          </span>
+          <h1>{title}</h1>
+          <p>{description}</p>
+          <Button variant="primary" size="small" iconLeft={<ArrowLeft size={13} />} onClick={() => navigate("/")}>
+            返回个人看板
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, models, schemas
 from ..database import SessionLocal, get_db
-from ..services import approvals, llm_agent, local_agent, ops
+from ..services import approvals, audit, llm_agent, local_agent, ops
 from ..services.ai_tools import execute_tool
 from ..services.llm_agent import test_llm_connection
 from ..utils import utcnow
@@ -63,6 +63,7 @@ def create_session(payload: schemas.SessionCreate | None = None, db: Session = D
     me = ops.get_current_user(db)
     session = models.AISession(user_id=me.id, title=(payload.title if payload and payload.title else "新对话"))
     db.add(session)
+    audit.record(db, action="新建 AI 会话", category="ai", detail=f"「{session.title}」", commit=False)
     db.commit()
     db.refresh(session)
     return _session_out(session)
@@ -86,6 +87,7 @@ def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session 
     session = _get_session(db, session_id, ops.get_current_user(db).id)
     session.title = payload.title.strip() or "新对话"
     session.updated_at = utcnow()
+    audit.record(db, action="重命名 AI 会话", category="ai", detail=f"会话 #{session_id} →「{session.title}」", commit=False)
     db.commit()
     return _session_out(session)
 
@@ -93,6 +95,7 @@ def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session 
 @router.delete("/sessions/{session_id}", status_code=204, summary="删除会话")
 def delete_session(session_id: int, db: Session = Depends(get_db)):
     session = _get_session(db, session_id, ops.get_current_user(db).id)
+    audit.record(db, action="删除 AI 会话", category="ai", detail=f"会话 #{session_id}「{session.title}」", commit=False)
     db.delete(session)
     db.commit()
     return Response(status_code=204)
@@ -131,6 +134,13 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
     if cfg["api_key"]:
         # 切换到模型模式后清理本地向导状态，避免残留流程影响自由对话（保留待审批动作）
         session.context = approvals.preserve_pending(session.context)
+    audit.record(
+        db,
+        action="AI 对话",
+        category="ai",
+        detail=f"会话 #{session.id}：{payload.message.strip()[:80]}",
+        commit=False,
+    )
     db.commit()
     session_id = session.id
     session_title = session.title
@@ -257,6 +267,12 @@ def approve_tool_action(approval_id: str, payload: schemas.ApprovalDecisionReque
     summary = result.get("summary", "")
     link = result.get("link")
     approvals.update_trace(db, session, approval_id, status="success" if ok else "error", summary=summary, link=link)
+    audit.record(
+        db,
+        action="确认执行 AI 操作",
+        category="ai",
+        detail=f"{pending.get('tool', '')} · {summary}",
+    )
     return schemas.ApprovalResult(ok=ok, status="success" if ok else "error", summary=summary, link=link)
 
 
@@ -269,6 +285,12 @@ def reject_tool_action(approval_id: str, payload: schemas.ApprovalDecisionReques
         raise ops.OpError("审批不存在或已过期，请重新发起操作", 404)
     summary = "已取消，未执行任何操作"
     approvals.update_trace(db, session, approval_id, status="cancelled", summary=summary)
+    audit.record(
+        db,
+        action="取消 AI 待审批操作",
+        category="ai",
+        detail=str(pending.get("tool", "")),
+    )
     return schemas.ApprovalResult(ok=True, status="cancelled", summary=summary)
 
 
@@ -295,6 +317,12 @@ async def test_ai_settings(payload: schemas.AISettingsUpdate, db: Session = Depe
         return {"ok": False, "message": "尚未填写 API Key，无法测试连接。"}
     ok, message = await test_llm_connection(
         {"base_url": base_url, "model": model, "api_key": api_key, "reasoning_effort": reasoning_effort}
+    )
+    audit.record(
+        db,
+        action="测试模型连接",
+        category="ai",
+        detail=f"{model} · {'成功' if ok else '失败'}：{message[:120]}",
     )
     return {"ok": ok, "message": message}
 

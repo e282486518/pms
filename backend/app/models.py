@@ -242,3 +242,24 @@ class APIToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuditLog(Base):
+    """操作审计日志（仅管理员可查看）：记录登录、业务操作、管理操作与兜底请求。"""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_name: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(20), default="other", nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(120), nullable=False)
+    detail: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    method: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+    path: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    request_id: Mapped[str] = mapped_column(String(40), default="", nullable=False)

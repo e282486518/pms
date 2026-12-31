@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from .. import schemas
 from ..database import get_db
 from ..services import ops, serializers as ser
+from .common import register_comment_routes
 
 router = APIRouter(prefix="/api/requirements", tags=["需求"])
 
@@ -64,14 +65,10 @@ def delete_requirement(requirement_id: int, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
-@router.get("/{requirement_id}/comments", response_model=list[schemas.CommentOut], summary="需求评论列表")
-def list_requirement_comments(requirement_id: int, db: Session = Depends(get_db)):
-    ops.get_requirement(db, requirement_id)
-    return [ser.comment_out(c) for c in ops.get_comments(db, "requirement", requirement_id)]
-
-
-@router.post("/{requirement_id}/comments", response_model=schemas.CommentOut, status_code=201, summary="发表需求评论")
-def add_requirement_comment(requirement_id: int, payload: schemas.CommentCreate, db: Session = Depends(get_db)):
-    ops.get_requirement(db, requirement_id)
-    user_id = payload.user_id or ops.get_current_user(db).id
-    return ser.comment_out(ops.add_comment(db, "requirement", requirement_id, payload.content, user_id=user_id))
+register_comment_routes(
+    router,
+    entity_type="requirement",
+    id_param="requirement_id",
+    label="需求",
+    loader=ops.get_requirement,
+)

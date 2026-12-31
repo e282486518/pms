@@ -150,6 +150,8 @@ class ProjectStats(BaseModel):
     progress: int = Field(default=0, description="基于已完成任务占比的项目进度百分比")
     done_hours: float = 0
     estimate_hours: float = 0
+    task_status_counts: dict[str, int] = Field(default_factory=dict, description="按任务状态统计（含已取消），用于项目详情分布图")
+    requirement_status_counts: dict[str, int] = Field(default_factory=dict, description="按需求状态统计，用于项目详情分布图")
 
 
 class ProjectOut(BaseModel):
@@ -376,9 +378,18 @@ class BugDetail(BugOut):
     comments: list[CommentOut] = Field(default_factory=list)
 
 
+class BugStats(BaseModel):
+    total: int = 0
+    open: int = Field(default=0, description="未关闭（激活 + 已确认）数量")
+    critical: int = Field(default=0, description="未关闭且严重程度为严重 / 致命的数量")
+    resolved: int = Field(default=0, description="已解决待验证数量")
+    closed: int = Field(default=0, description="已关闭数量")
+
+
 class BugList(BaseModel):
     items: list[BugOut]
     total: int
+    stats: BugStats = Field(default_factory=BugStats)
 
 
 # ---------- 看板 / 搜索 / 元数据 ----------
@@ -431,6 +442,7 @@ class MetaOut(BaseModel):
     entity_labels: dict[str, str]
     enums: dict[str, list[str]]
     colors: list[str]
+    audit_categories: dict[str, str] = Field(default_factory=dict)
 
 
 # ---------- AI ----------
@@ -580,3 +592,28 @@ class AgentActionResult(BaseModel):
     ok: bool = True
     message: str
     task: TaskOut | None = None
+
+
+# ---------- 操作日志（仅管理员） ----------
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    created_at: UTCDateTime
+    user_id: int | None = None
+    user_name: str = ""
+    category: str = "other"
+    action: str
+    detail: str = ""
+    entity_type: str = ""
+    entity_id: int = 0
+    method: str = ""
+    path: str = ""
+    status_code: int = 0
+    ip: str = ""
+    request_id: str = ""
+
+
+class AuditLogList(BaseModel):
+    items: list[AuditLogOut]
+    total: int

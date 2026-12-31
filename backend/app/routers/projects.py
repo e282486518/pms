@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from .. import schemas
 from ..database import get_db
 from ..services import ops, serializers as ser
+from .common import register_comment_routes
 
 router = APIRouter(prefix="/api/projects", tags=["项目"])
 
@@ -46,14 +47,10 @@ def project_activities(project_id: int, limit: int = 30, db: Session = Depends(g
     return [ser.activity_out(a) for a in ops.get_project_activities(db, project_id, limit=limit)]
 
 
-@router.get("/{project_id}/comments", response_model=list[schemas.CommentOut], summary="项目评论列表")
-def list_project_comments(project_id: int, db: Session = Depends(get_db)):
-    ops.get_project(db, project_id)
-    return [ser.comment_out(c) for c in ops.get_comments(db, "project", project_id)]
-
-
-@router.post("/{project_id}/comments", response_model=schemas.CommentOut, status_code=201, summary="发表项目评论")
-def add_project_comment(project_id: int, payload: schemas.CommentCreate, db: Session = Depends(get_db)):
-    ops.get_project(db, project_id)
-    user_id = payload.user_id or ops.get_current_user(db).id
-    return ser.comment_out(ops.add_comment(db, "project", project_id, payload.content, user_id=user_id))
+register_comment_routes(
+    router,
+    entity_type="project",
+    id_param="project_id",
+    label="项目",
+    loader=ops.get_project,
+)

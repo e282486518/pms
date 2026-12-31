@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from .. import schemas
 from ..database import get_db
 from ..services import ops, serializers as ser
+from .common import register_comment_routes
 
 router = APIRouter(prefix="/api/tasks", tags=["任务"])
 
@@ -68,14 +69,10 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
-@router.get("/{task_id}/comments", response_model=list[schemas.CommentOut], summary="任务评论列表")
-def list_task_comments(task_id: int, db: Session = Depends(get_db)):
-    ops.get_task(db, task_id)
-    return [ser.comment_out(c) for c in ops.get_comments(db, "task", task_id)]
-
-
-@router.post("/{task_id}/comments", response_model=schemas.CommentOut, status_code=201, summary="发表任务评论")
-def add_task_comment(task_id: int, payload: schemas.CommentCreate, db: Session = Depends(get_db)):
-    ops.get_task(db, task_id)
-    user_id = payload.user_id or ops.get_current_user(db).id
-    return ser.comment_out(ops.add_comment(db, "task", task_id, payload.content, user_id=user_id))
+register_comment_routes(
+    router,
+    entity_type="task",
+    id_param="task_id",
+    label="任务",
+    loader=ops.get_task,
+)

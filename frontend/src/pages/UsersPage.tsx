@@ -1,78 +1,31 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { AlertCircle, ArrowLeft, Check, KeyRound, Pencil, Phone, Search, ShieldAlert, ShieldCheck, Trash2, User as UserIcon, UserPlus, Users } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { AlertCircle, Check, KeyRound, Pencil, Phone, Search, ShieldCheck, Trash2, User as UserIcon, UserPlus, Users } from "lucide-react";
 import { Button, Input } from "@openuidev/react-ui";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
-import { useDebounced } from "../lib/hooks";
+import { useDebounced, useServerPagedList } from "../lib/hooks";
 import { fmtDateTime } from "../lib/format";
-import type { User } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, Field, Modal, PageLoading, Pager, SelectField, Spinner } from "../components/ui";
+import type { ListResponse, User } from "../lib/types";
+import { Avatar, EmptyState, ErrorBlock, Field, Modal, NoAccessCard, PageLoading, Pager, SelectField, Spinner } from "../components/ui";
 
 export function UsersPage() {
   const { isAdmin } = useApp();
-  if (!isAdmin) return <NoAccess />;
+  if (!isAdmin) return <NoAccessCard description="成员管理仅对管理员开放。如需添加成员、调整角色或重置密码，请联系团队管理员。" />;
   return <UsersAdmin />;
-}
-
-function NoAccess() {
-  const navigate = useNavigate();
-  return (
-    <div className="page-scroll">
-      <div className="page">
-        <div className="card no-access-card">
-          <span className="no-access-icon">
-            <ShieldAlert size={24} />
-          </span>
-          <h1>仅管理员可访问</h1>
-          <p>成员管理仅对管理员开放。如需添加成员、调整角色或重置密码，请联系团队管理员。</p>
-          <Button variant="primary" size="small" iconLeft={<ArrowLeft size={13} />} onClick={() => navigate("/")}>
-            返回个人看板
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 type EditTarget = { mode: "create" } | { mode: "edit"; user: User };
 
 function UsersAdmin() {
   const { version, meta, me, refreshMe, refreshMeta, toast, askConfirm, invalidate } = useApp();
-  const [items, setItems] = useState<User[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
   const [editing, setEditing] = useState<EditTarget | null>(null);
 
-  const load = useCallback(async () => {
-    setFetching(true);
-    try {
-      const res = await api.users.list({ q: debouncedQuery.trim() || undefined, limit: pageSize, offset: (page - 1) * pageSize });
-      setItems(res.items);
-      setTotal(res.total);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
-      setFetching(false);
-    }
-  }, [debouncedQuery, page, pageSize]);
-
-  useEffect(() => {
-    void load();
-  }, [load, version]);
-
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  useEffect(() => {
-    if (page > pages) setPage(pages);
-  }, [page, pages]);
+  const list = useServerPagedList<ListResponse<User>>(
+    ({ limit, offset }) => api.users.list({ q: debouncedQuery.trim() || undefined, limit, offset }),
+    { resetKey: debouncedQuery.trim(), reloadKey: version },
+  );
 
   const refreshAll = async (saved?: User) => {
     await refreshMeta();
@@ -122,14 +75,13 @@ function UsersAdmin() {
             </span>
           </div>
           <div className="toolbar-right">
-            {fetching && <Spinner size={13} />}
+            {list.fetching && <Spinner size={13} />}
             <div className="toolbar-search">
               <Search size={14} />
               <Input
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  setPage(1);
                 }}
                 placeholder="搜索姓名、手机号、职位…"
                 aria-label="搜索成员"
@@ -138,20 +90,20 @@ function UsersAdmin() {
           </div>
         </div>
 
-        {loading ? (
+        {list.loading ? (
           <PageLoading rows={4} />
-        ) : error ? (
-          <ErrorBlock message={error} onRetry={() => void load()} />
+        ) : list.error ? (
+          <ErrorBlock message={list.error} onRetry={list.reload} />
         ) : (
           <div className="table-card">
-            {items.length === 0 ? (
+            {list.items.length === 0 ? (
               <EmptyState
                 icon={<Users size={20} />}
                 title={query.trim() ? "没有找到匹配的成员" : "还没有成员"}
                 description={query.trim() ? "换一个姓名或手机号关键词试试。" : "点击「添加成员」创建第一个可登录的成员账号。"}
                 action={
                   query.trim() ? (
-                    <Button variant="secondary" size="small" onClick={() => { setQuery(""); setPage(1); }}>
+                    <Button variant="secondary" size="small" onClick={() => setQuery("")}>
                       清除搜索
                     </Button>
                   ) : (
@@ -176,7 +128,7 @@ function UsersAdmin() {
                       </tr>
                     </thead>
                     <tbody>
-                      {items.map((u) => {
+                      {list.items.map((u) => {
                         const isSelf = me?.id === u.id;
                         return (
                           <tr key={u.id} style={{ cursor: "default" }}>
@@ -245,7 +197,7 @@ function UsersAdmin() {
                     </tbody>
                   </table>
                 </div>
-                <Pager page={page} pageSize={pageSize} total={total} itemLabel="位成员" onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
+                <Pager page={list.page} pageSize={list.pageSize} total={list.total} itemLabel="位成员" onPageChange={list.setPage} onPageSizeChange={list.setPageSize} />
               </>
             )}
           </div>

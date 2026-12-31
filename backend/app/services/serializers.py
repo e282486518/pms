@@ -65,6 +65,13 @@ def project_stats(project: models.Project) -> schemas.ProjectStats:
     tasks_doing = sum(1 for t in active_tasks if t.status == "doing")
     progress = round(tasks_done / len(active_tasks) * 100) if active_tasks else 0
 
+    task_status_counts: dict[str, int] = {}
+    for t in tasks:
+        task_status_counts[t.status] = task_status_counts.get(t.status, 0) + 1
+    requirement_status_counts: dict[str, int] = {}
+    for r in reqs:
+        requirement_status_counts[r.status] = requirement_status_counts.get(r.status, 0) + 1
+
     return schemas.ProjectStats(
         requirements_total=len(reqs),
         requirements_open=len(reqs) - req_done,
@@ -78,6 +85,8 @@ def project_stats(project: models.Project) -> schemas.ProjectStats:
         progress=progress,
         done_hours=round(sum(t.consumed_hours for t in tasks), 1),
         estimate_hours=round(sum(t.estimate_hours for t in active_tasks), 1),
+        task_status_counts=task_status_counts,
+        requirement_status_counts=requirement_status_counts,
     )
 
 
@@ -235,3 +244,22 @@ def entity_title(db: Session, entity_type: str, entity_id: int) -> str:
 
 def entity_label(entity_type: str) -> str:
     return ENTITY_LABELS.get(entity_type, entity_type)
+
+
+def audit_log_out(entry: models.AuditLog) -> schemas.AuditLogOut:
+    return schemas.AuditLogOut(
+        id=entry.id,
+        created_at=entry.created_at,
+        user_id=entry.user_id,
+        user_name=entry.user_name,
+        category=entry.category,
+        action=entry.action,
+        detail=entry.detail,
+        entity_type=entry.entity_type,
+        entity_id=entry.entity_id,
+        method=entry.method,
+        path=entry.path,
+        status_code=entry.status_code,
+        ip=entry.ip,
+        request_id=entry.request_id,
+    )

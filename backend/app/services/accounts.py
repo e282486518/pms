@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..auth import revoke_user_sessions
 from ..constants import PROJECT_COLORS, ENTITY_LABELS  # noqa: F401
+from . import audit
 from .ops import OpError, get_current_user, log_activity
 
 PHONE_RE = re.compile(r"^\+?\d{6,20}$")
@@ -80,6 +81,13 @@ def create_user(
         is_ai=False,
     )
     db.add(user)
+    audit.record(
+        db,
+        action="添加成员",
+        category="user",
+        detail=f"「{user.name}」· 手机号 {user.phone} · {'管理员' if user.is_admin else '普通成员'}",
+        commit=False,
+    )
     db.commit()
     db.refresh(user)
     return user
@@ -89,14 +97,28 @@ def update_profile(db: Session, user: models.User, data: dict[str, Any]) -> mode
     """成员修改自己的姓名、手机号与密码。"""
     if user.is_ai:
         raise OpError("内置 AI 成员不支持修改资料")
+    changes: list[str] = []
     if "name" in data and data["name"] is not None:
         user.name = _clean_name(data["name"])
+        changes.append("姓名")
     if "phone" in data and data["phone"] is not None:
         user.phone = _clean_phone(db, data["phone"], exclude_user_id=user.id)
+        changes.append("手机号")
     if "password" in data and data["password"] not in (None, ""):
         pw = _clean_password(data["password"], required=False)
         if pw:
             user.password = pw
+            changes.append("密码")
+    if changes:
+        audit.record(
+            db,
+            action="修改个人资料",
+            category="auth",
+            detail=f"「{user.name}」· {'、'.join(changes)}",
+            user_id=user.id,
+            user_name=user.name,
+            commit=False,
+        )
     db.commit()
     db.refresh(user)
     return user
@@ -106,27 +128,42 @@ def update_user(db: Session, target: models.User, data: dict[str, Any], actor: m
     """管理员修改成员信息、角色（管理员/普通成员）或重置密码。"""
     if target.is_ai:
         raise OpError("内置 AI 成员不支持编辑")
+    changes: list[str] = []
     if "name" in data and data["name"] is not None:
         target.name = _clean_name(data["name"])
+        changes.append("姓名")
     if "phone" in data and data["phone"] is not None:
         target.phone = _clean_phone(db, data["phone"], exclude_user_id=target.id)
+        changes.append("手机号")
     if "password" in data and data["password"] not in (None, ""):
         pw = _clean_password(data["password"], required=False)
         if pw:
             target.password = pw
+            changes.append("重置密码")
     if "role" in data and data["role"] is not None:
         target.role = (str(data["role"]).strip() or "成员")[:80]
+        changes.append("职位")
     if "color" in data and data["color"]:
         target.color = str(data["color"])[:20]
+        changes.append("头像颜色")
     if "is_admin" in data and data["is_admin"] is not None:
         new_flag = bool(data["is_admin"])
         if target.is_admin and not new_flag and admin_count(db) <= 1:
             raise OpError("至少需要保留一位管理员，请先设置另一位管理员")
         target.is_admin = new_flag
+        changes.append("设为管理员" if new_flag else "取消管理员")
     if target.id != actor.id and ("password" in data or "phone" in data):
         # 管理员重置密码或修改手机号后，让该成员的其他登录会话失效
         keep = current_session_id if target.id == actor.id else None
         revoke_user_sessions(db, target.id, keep_session_id=keep)
+    audit.record(
+        db,
+        action="编辑成员",
+        category="user",
+        detail=f"「{target.name}」· {'、'.join(changes) or '无变更'}",
+        actor=actor,
+        commit=False,
+    )
     db.commit()
     db.refresh(target)
     return target
@@ -139,5 +176,13 @@ def delete_user(db: Session, target: models.User, actor: models.User) -> None:
         raise OpError("不能删除当前登录的账号")
     if target.is_admin and admin_count(db) <= 1:
         raise OpError("至少需要保留一位管理员")
+    audit.record(
+        db,
+        action="删除成员",
+        category="user",
+        detail=f"「{target.name}」· 手机号 {target.phone or '—'}",
+        actor=actor,
+        commit=False,
+    )
     db.delete(target)
     db.commit()

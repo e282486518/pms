@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Plus,
+  ScrollText,
   Search,
   ShieldCheck,
   Sparkles,
@@ -39,6 +40,7 @@ function currentLabel(pathname: string): string {
   if (pathname.startsWith("/bugs")) return "BUG";
   if (pathname.startsWith("/ai")) return "AI 助手";
   if (pathname.startsWith("/users")) return "成员管理";
+  if (pathname.startsWith("/audit-logs")) return "操作日志";
   return "页面";
 }
 
@@ -175,6 +177,11 @@ export function Layout() {
               <NavLink to="/users" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`} title="成员管理（仅管理员）">
                 <Users />
                 <span>成员管理</span>
+                <span className="nav-extra nav-extra-admin">Admin</span>
+              </NavLink>
+              <NavLink to="/audit-logs" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`} title="操作日志（仅管理员）">
+                <ScrollText />
+                <span>操作日志</span>
                 <span className="nav-extra nav-extra-admin">Admin</span>
               </NavLink>
             </>

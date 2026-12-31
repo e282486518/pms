@@ -39,3 +39,19 @@ ENTITY_LABELS = {
     "task": "任务",
     "bug": "BUG",
 }
+
+# 操作日志分类（管理员审计页筛选用）
+AUDIT_CATEGORIES: dict[str, str] = {
+    "auth": "登录与账号",
+    "user": "成员管理",
+    "project": "项目",
+    "requirement": "需求",
+    "task": "任务",
+    "bug": "BUG",
+    "comment": "评论",
+    "ai": "AI 助手",
+    "token": "API 令牌",
+    "upload": "上传",
+    "agent": "外部 Agent",
+    "other": "其他",
+}

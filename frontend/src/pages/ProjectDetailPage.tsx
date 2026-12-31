@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -22,9 +22,9 @@ import {
 import { Button } from "@openuidev/react-ui";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
-import { usePagedList } from "../lib/hooks";
+import { useServerPagedList } from "../lib/hooks";
 import { dueInfo, fmtDate, fmtDateTime, fmtRange, labelOf, parseChecklist, priorityColor, timeAgo } from "../lib/format";
-import type { Activity, Bug, Comment, Project, Requirement, Task } from "../lib/types";
+import type { Activity, Bug, Comment, ListResponse, Project, Requirement, Task } from "../lib/types";
 import { Avatar, EmptyState, ErrorBlock, Markdown, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
 import { CommentSection } from "../components/drawers";
 
@@ -39,9 +39,7 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const { version, invalidate, openForm, openDrawer, askConfirm, toast, meta } = useApp();
   const [project, setProject] = useState<Project | null>(null);
-  const [reqs, setReqs] = useState<Requirement[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [bugs, setBugs] = useState<Bug[]>([]);
+  const [reqPreview, setReqPreview] = useState<Requirement[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,18 +53,14 @@ export function ProjectDetailPage() {
       return;
     }
     try {
-      const [p, r, t, b, a, c] = await Promise.all([
+      const [p, r, a, c] = await Promise.all([
         api.projects.get(pid),
-        api.requirements.list({ project_id: pid }),
-        api.tasks.list({ project_id: pid, limit: 200 }),
-        api.bugs.list({ project_id: pid }),
+        api.requirements.list({ project_id: pid, limit: 6 }),
         api.projects.activities(pid, 40),
         api.projects.comments(pid),
       ]);
       setProject(p);
-      setReqs(r.items);
-      setTasks(t.items);
-      setBugs(b.items);
+      setReqPreview(r.items);
       setActivities(a);
       setComments(c);
       setError(null);
@@ -89,22 +83,19 @@ export function ProjectDetailPage() {
     void load();
   }, [load, version]);
 
-  const taskDist = useMemo(() => {
-    const counts: Record<string, number> = { todo: 0, doing: 0, done: 0, cancelled: 0 };
-    for (const t of tasks) counts[t.status] = (counts[t.status] ?? 0) + 1;
-    return counts;
-  }, [tasks]);
-
-  const reqDist = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const r of reqs) counts[r.status] = (counts[r.status] ?? 0) + 1;
-    return counts;
-  }, [reqs]);
-
-  // 项目详情内的三个列表同样默认每页 20 条，支持 20/50/100 切换（客户端分页）
-  const reqPaging = usePagedList(reqs, [pid, tab]);
-  const taskPaging = usePagedList(tasks, [pid, tab]);
-  const bugPaging = usePagedList(bugs, [pid, tab]);
+  // 需求 / 任务 / BUG 标签页改为服务端分页：仅在对应标签页激活时加载当前页
+  const reqList = useServerPagedList<ListResponse<Requirement>>(
+    ({ limit, offset }) => api.requirements.list({ project_id: pid, limit, offset }),
+    { resetKey: `req-${pid}`, reloadKey: version, enabled: tab === "requirements" && Number.isFinite(pid) },
+  );
+  const taskList = useServerPagedList<ListResponse<Task>>(
+    ({ limit, offset }) => api.tasks.list({ project_id: pid, limit, offset }),
+    { resetKey: `task-${pid}`, reloadKey: version, enabled: tab === "tasks" && Number.isFinite(pid) },
+  );
+  const bugList = useServerPagedList<ListResponse<Bug>>(
+    ({ limit, offset }) => api.bugs.list({ project_id: pid, limit, offset }),
+    { resetKey: `bug-${pid}`, reloadKey: version, enabled: tab === "bugs" && Number.isFinite(pid) },
+  );
 
   if (loading && !project) {
     return (
@@ -131,22 +122,26 @@ export function ProjectDetailPage() {
 
   const due = dueInfo(project.due_date);
   const s = project.stats;
-  const taskTotal = tasks.length;
-  const reqTotal = reqs.length;
-  const bugOpen = bugs.filter((b) => b.status === "open" || b.status === "confirmed").length;
+  // 分布与总数全部来自项目统计（后端聚合），不再依赖加载全量列表
+  const taskDist = s.task_status_counts ?? {};
+  const reqDist = s.requirement_status_counts ?? {};
+  const taskTotal = Object.values(taskDist).reduce((sum, n) => sum + n, 0);
+  const reqTotal = s.requirements_total;
+  const bugTotal = s.bugs_total;
+  const bugOpen = s.bugs_open;
 
   const tabs: { key: TabKey; label: string; count?: number }[] = [
     { key: "overview", label: "概览" },
     { key: "requirements", label: "需求", count: reqTotal },
     { key: "tasks", label: "任务", count: taskTotal },
-    { key: "bugs", label: "BUG", count: bugs.length },
+    { key: "bugs", label: "BUG", count: bugTotal },
     { key: "activities", label: "动态", count: activities.length },
   ];
 
   const deleteProject = () => {
     askConfirm({
       title: `删除项目「${project.name}」？`,
-      description: `项目下的 ${reqTotal} 条需求、${taskTotal} 个任务与 ${bugs.length} 个 BUG 会被一并删除，相关评论与动态也会移除，且无法恢复。`,
+      description: `项目下的 ${reqTotal} 条需求、${taskTotal} 个任务与 ${bugTotal} 个 BUG 会被一并删除，相关评论与动态也会移除，且无法恢复。`,
       confirmText: "删除项目",
       danger: true,
       onConfirm: async () => {
@@ -285,7 +280,7 @@ export function ProjectDetailPage() {
             <div className="stat-tile-body">
               <span className="stat-tile-label">BUG</span>
               <span className="stat-tile-value" style={{ color: bugOpen > 0 ? "var(--red)" : undefined }}>
-                {bugOpen} <small>未关闭 · 共 {bugs.length} 个</small>
+                {bugOpen} <small>未关闭 · 共 {bugTotal} 个</small>
               </span>
             </div>
           </div>
@@ -372,13 +367,13 @@ export function ProjectDetailPage() {
                       + 新建需求
                     </button>
                   </div>
-                  {reqs.length === 0 ? (
+                  {reqPreview.length === 0 ? (
                     <div className="drawer-empty-inline" style={{ margin: 14 }}>
                       还没有需求。
                     </div>
                   ) : (
                     <div className="related-list" style={{ padding: "8px 8px 10px" }}>
-                      {reqs.slice(0, 6).map((r) => {
+                      {reqPreview.map((r) => {
                         const pct = r.task_total ? Math.round((r.task_done / r.task_total) * 100) : 0;
                         return (
                           <button key={r.id} type="button" className="related-item" onClick={() => openDrawer("requirement", r.id)}>
@@ -485,7 +480,7 @@ export function ProjectDetailPage() {
               <div className="toolbar">
                 <div className="toolbar-left">
                   <span className="muted" style={{ fontSize: 12 }}>
-                    共 {reqs.length} 条需求 · 按最近更新排序
+                    共 {reqList.total} 条需求 · 按最近更新排序
                   </span>
                 </div>
                 <div className="toolbar-right">
@@ -494,89 +489,95 @@ export function ProjectDetailPage() {
                   </Button>
                 </div>
               </div>
-              <div className="table-card">
-                {reqs.length === 0 ? (
-                  <EmptyState
-                    icon={<BookOpen size={20} />}
-                    title="还没有需求"
-                    description="先把想法记成需求，再让 AI 助手澄清或拆解为任务。"
-                    action={
-                      <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={() => openForm("requirement", { defaults: { project_id: project.id } })}>
-                        新建需求
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <>
-                  <div className="table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 82 }}>编号</th>
-                          <th>需求标题</th>
-                          <th style={{ width: 100 }}>状态</th>
-                          <th style={{ width: 86 }}>优先级</th>
-                          <th style={{ width: 110 }}>负责人</th>
-                          <th style={{ width: 110 }}>任务进度</th>
-                          <th style={{ width: 96 }}>更新时间</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {reqPaging.paged.map((r) => (
-                          <tr key={r.id} onClick={() => openDrawer("requirement", r.id)}>
-                            <td>
-                              <span className="code">REQ-{r.id}</span>
-                            </td>
-                            <td>
-                              <div className="cell-main">
-                                <span className="cell-title">{r.title}</span>
-                                <span className="cell-sub">
-                                  {labelOf(meta, "requirement_category", r.category)}
-                                  {r.source ? ` · 来源 ${r.source}` : ""} · {r.acceptance_criteria ? `${parseChecklist(r.acceptance_criteria).length} 条验收标准` : "暂无验收标准"}
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <StatusPill group="requirement_status" value={r.status} />
-                            </td>
-                            <td>
-                              <PriorityLabel priority={r.priority} />
-                            </td>
-                            <td>
-                              {r.assignee ? (
-                                <span className="row" style={{ gap: 5 }}>
-                                  <Avatar user={r.assignee} size="xs" /> {r.assignee.name}
-                                </span>
-                              ) : (
-                                <span className="muted">未分配</span>
-                              )}
-                            </td>
-                            <td>
-                              {r.task_total > 0 ? (
-                                <span className="row" style={{ gap: 6 }}>
-                                  <span className="progress" style={{ width: 44 }}>
-                                    <span className="progress-bar" style={{ display: "block", width: `${Math.round((r.task_done / r.task_total) * 100)}%` }} />
-                                  </span>
-                                  <span className="code code-light">
-                                    {r.task_done}/{r.task_total}
-                                  </span>
-                                </span>
-                              ) : (
-                                <span className="muted" style={{ fontSize: 11.5 }}>未拆解</span>
-                              )}
-                            </td>
-                            <td>
-                              <span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(r.updated_at)}</span>
-                            </td>
+              {reqList.loading ? (
+                <PageLoading rows={4} />
+              ) : reqList.error ? (
+                <ErrorBlock message={reqList.error} onRetry={reqList.reload} />
+              ) : (
+                <div className="table-card">
+                  {reqList.items.length === 0 ? (
+                    <EmptyState
+                      icon={<BookOpen size={20} />}
+                      title="还没有需求"
+                      description="先把想法记成需求，再让 AI 助手澄清或拆解为任务。"
+                      action={
+                        <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={() => openForm("requirement", { defaults: { project_id: project.id } })}>
+                          新建需求
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 82 }}>编号</th>
+                            <th>需求标题</th>
+                            <th style={{ width: 100 }}>状态</th>
+                            <th style={{ width: 86 }}>优先级</th>
+                            <th style={{ width: 110 }}>负责人</th>
+                            <th style={{ width: 110 }}>任务进度</th>
+                            <th style={{ width: 96 }}>更新时间</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <Pager page={reqPaging.page} pageSize={reqPaging.pageSize} total={reqPaging.total} itemLabel="条需求" onPageChange={reqPaging.setPage} onPageSizeChange={reqPaging.setPageSize} />
-                  </>
-                )}
-              </div>
+                        </thead>
+                        <tbody>
+                          {reqList.items.map((r) => (
+                            <tr key={r.id} onClick={() => openDrawer("requirement", r.id)}>
+                              <td>
+                                <span className="code">REQ-{r.id}</span>
+                              </td>
+                              <td>
+                                <div className="cell-main">
+                                  <span className="cell-title">{r.title}</span>
+                                  <span className="cell-sub">
+                                    {labelOf(meta, "requirement_category", r.category)}
+                                    {r.source ? ` · 来源 ${r.source}` : ""} · {r.acceptance_criteria ? `${parseChecklist(r.acceptance_criteria).length} 条验收标准` : "暂无验收标准"}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                <StatusPill group="requirement_status" value={r.status} />
+                              </td>
+                              <td>
+                                <PriorityLabel priority={r.priority} />
+                              </td>
+                              <td>
+                                {r.assignee ? (
+                                  <span className="row" style={{ gap: 5 }}>
+                                    <Avatar user={r.assignee} size="xs" /> {r.assignee.name}
+                                  </span>
+                                ) : (
+                                  <span className="muted">未分配</span>
+                                )}
+                              </td>
+                              <td>
+                                {r.task_total > 0 ? (
+                                  <span className="row" style={{ gap: 6 }}>
+                                    <span className="progress" style={{ width: 44 }}>
+                                      <span className="progress-bar" style={{ display: "block", width: `${Math.round((r.task_done / r.task_total) * 100)}%` }} />
+                                    </span>
+                                    <span className="code code-light">
+                                      {r.task_done}/{r.task_total}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="muted" style={{ fontSize: 11.5 }}>未拆解</span>
+                                )}
+                              </td>
+                              <td>
+                                <span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(r.updated_at)}</span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <Pager page={reqList.page} pageSize={reqList.pageSize} total={reqList.total} itemLabel="条需求" onPageChange={reqList.setPage} onPageSizeChange={reqList.setPageSize} />
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -585,7 +586,7 @@ export function ProjectDetailPage() {
               <div className="toolbar">
                 <div className="toolbar-left">
                   <span className="muted" style={{ fontSize: 12 }}>
-                    共 {tasks.length} 个任务 · 待处理 {taskDist.todo ?? 0} · 进行中 {taskDist.doing ?? 0} · 已完成 {taskDist.done ?? 0}
+                    共 {taskList.total} 个任务 · 待处理 {taskDist.todo ?? 0} · 进行中 {taskDist.doing ?? 0} · 已完成 {taskDist.done ?? 0}
                   </span>
                 </div>
                 <div className="toolbar-right">
@@ -594,86 +595,92 @@ export function ProjectDetailPage() {
                   </Button>
                 </div>
               </div>
-              <div className="table-card">
-                {tasks.length === 0 ? (
-                  <EmptyState
-                    icon={<SquareCheckBig size={20} />}
-                    title="还没有任务"
-                    description="把需求拆解成任务，或直接创建一个可执行的任务。"
-                    action={
-                      <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={() => openForm("task", { defaults: { project_id: project.id } })}>
-                        新建任务
-                      </Button>
-                    }
-                  />
-                ) : (
-                  <>
-                  <div className="table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 86 }}>编号</th>
-                          <th>任务标题</th>
-                          <th style={{ width: 100 }}>状态</th>
-                          <th style={{ width: 86 }}>优先级</th>
-                          <th style={{ width: 110 }}>负责人</th>
-                          <th style={{ width: 92 }}>截止</th>
-                          <th style={{ width: 78 }}>工时</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {taskPaging.paged.map((t) => {
-                          const d = dueInfo(t.due_date);
-                          const doneTask = t.status === "done" || t.status === "cancelled";
-                          return (
-                            <tr key={t.id} onClick={() => openDrawer("task", t.id)}>
-                              <td>
-                                <span className="code">TASK-{t.id}</span>
-                              </td>
-                              <td>
-                                <div className="cell-main">
-                                  <span className="cell-title">{t.title}</span>
-                                  <span className="cell-sub">
-                                    {t.requirement ? `REQ-${t.requirement.id} · ${t.requirement.title}` : "独立任务"}
-                                    {t.tags.length > 0 ? ` · ${t.tags.slice(0, 2).map((x) => `#${x}`).join(" ")}` : ""}
+              {taskList.loading ? (
+                <PageLoading rows={4} />
+              ) : taskList.error ? (
+                <ErrorBlock message={taskList.error} onRetry={taskList.reload} />
+              ) : (
+                <div className="table-card">
+                  {taskList.items.length === 0 ? (
+                    <EmptyState
+                      icon={<SquareCheckBig size={20} />}
+                      title="还没有任务"
+                      description="把需求拆解成任务，或直接创建一个可执行的任务。"
+                      action={
+                        <Button variant="primary" size="small" iconLeft={<Plus size={14} />} onClick={() => openForm("task", { defaults: { project_id: project.id } })}>
+                          新建任务
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 86 }}>编号</th>
+                            <th>任务标题</th>
+                            <th style={{ width: 100 }}>状态</th>
+                            <th style={{ width: 86 }}>优先级</th>
+                            <th style={{ width: 110 }}>负责人</th>
+                            <th style={{ width: 92 }}>截止</th>
+                            <th style={{ width: 78 }}>工时</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {taskList.items.map((t) => {
+                            const d = dueInfo(t.due_date);
+                            const doneTask = t.status === "done" || t.status === "cancelled";
+                            return (
+                              <tr key={t.id} onClick={() => openDrawer("task", t.id)}>
+                                <td>
+                                  <span className="code">TASK-{t.id}</span>
+                                </td>
+                                <td>
+                                  <div className="cell-main">
+                                    <span className="cell-title">{t.title}</span>
+                                    <span className="cell-sub">
+                                      {t.requirement ? `REQ-${t.requirement.id} · ${t.requirement.title}` : "独立任务"}
+                                      {t.tags.length > 0 ? ` · ${t.tags.slice(0, 2).map((x) => `#${x}`).join(" ")}` : ""}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <StatusPill group="task_status" value={t.status} />
+                                </td>
+                                <td>
+                                  <PriorityLabel priority={t.priority} />
+                                </td>
+                                <td>
+                                  {t.assignee ? (
+                                    <span className="row" style={{ gap: 5 }}>
+                                      <Avatar user={t.assignee} size="xs" /> {t.assignee.name}
+                                    </span>
+                                  ) : (
+                                    <span className="muted">未分配</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className={doneTask ? "cell-due-normal" : d.tone === "overdue" ? "cell-due-overdue" : d.tone === "today" ? "cell-due-today" : "cell-due-normal"}>
+                                    {t.due_date ? (doneTask ? fmtDate(t.due_date) : d.tone === "normal" ? fmtDate(t.due_date) : d.text) : "—"}
                                   </span>
-                                </div>
-                              </td>
-                              <td>
-                                <StatusPill group="task_status" value={t.status} />
-                              </td>
-                              <td>
-                                <PriorityLabel priority={t.priority} />
-                              </td>
-                              <td>
-                                {t.assignee ? (
-                                  <span className="row" style={{ gap: 5 }}>
-                                    <Avatar user={t.assignee} size="xs" /> {t.assignee.name}
+                                </td>
+                                <td>
+                                  <span className="code code-light">
+                                    {t.consumed_hours}/{t.estimate_hours}h
                                   </span>
-                                ) : (
-                                  <span className="muted">未分配</span>
-                                )}
-                              </td>
-                              <td>
-                                <span className={doneTask ? "cell-due-normal" : d.tone === "overdue" ? "cell-due-overdue" : d.tone === "today" ? "cell-due-today" : "cell-due-normal"}>
-                                  {t.due_date ? (doneTask ? fmtDate(t.due_date) : d.tone === "normal" ? fmtDate(t.due_date) : d.text) : "—"}
-                                </span>
-                              </td>
-                              <td>
-                                <span className="code code-light">
-                                  {t.consumed_hours}/{t.estimate_hours}h
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                  <Pager page={taskPaging.page} pageSize={taskPaging.pageSize} total={taskPaging.total} itemLabel="个任务" onPageChange={taskPaging.setPage} onPageSizeChange={taskPaging.setPageSize} />
-                  </>
-                )}
-              </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <Pager page={taskList.page} pageSize={taskList.pageSize} total={taskList.total} itemLabel="个任务" onPageChange={taskList.setPage} onPageSizeChange={taskList.setPageSize} />
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -682,7 +689,7 @@ export function ProjectDetailPage() {
               <div className="toolbar">
                 <div className="toolbar-left">
                   <span className="muted" style={{ fontSize: 12 }}>
-                    共 {bugs.length} 个 BUG · 未关闭 {bugOpen} 个
+                    共 {bugList.total} 个 BUG · 未关闭 {bugOpen} 个
                   </span>
                 </div>
                 <div className="toolbar-right">
@@ -691,75 +698,81 @@ export function ProjectDetailPage() {
                   </Button>
                 </div>
               </div>
-              <div className="table-card">
-                {bugs.length === 0 ? (
-                  <EmptyState
-                    icon={<CheckCircle2 size={20} />}
-                    title="暂无 BUG"
-                    description="当前项目还没有登记缺陷，保持得不错。"
-                  />
-                ) : (
-                  <>
-                  <div className="table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 82 }}>编号</th>
-                          <th>BUG 标题</th>
-                          <th style={{ width: 96 }}>严重程度</th>
-                          <th style={{ width: 92 }}>状态</th>
-                          <th style={{ width: 110 }}>负责人</th>
-                          <th style={{ width: 100 }}>提交人</th>
-                          <th style={{ width: 96 }}>更新时间</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bugPaging.paged.map((b) => (
-                          <tr key={b.id} onClick={() => openDrawer("bug", b.id)}>
-                            <td>
-                              <span className="code">BUG-{b.id}</span>
-                            </td>
-                            <td>
-                              <div className="cell-main">
-                                <span className="cell-title">{b.title}</span>
-                                <span className="cell-sub">
-                                  {b.requirement ? `关联 REQ-${b.requirement.id}` : "未关联需求"}
-                                  {b.environment ? ` · ${b.environment}` : ""}
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <StatusPill group="bug_severity" value={b.severity} />
-                            </td>
-                            <td>
-                              <StatusPill group="bug_status" value={b.status} />
-                            </td>
-                            <td>
-                              {b.assignee ? (
-                                <span className="row" style={{ gap: 5 }}>
-                                  <Avatar user={b.assignee} size="xs" /> {b.assignee.name}
-                                </span>
-                              ) : (
-                                <span className="muted">未分配</span>
-                              )}
-                            </td>
-                            <td>
-                              <span className="row" style={{ gap: 5 }}>
-                                <Avatar user={b.reporter} size="xs" /> {b.reporter?.name ?? "—"}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(b.updated_at)}</span>
-                            </td>
+              {bugList.loading ? (
+                <PageLoading rows={4} />
+              ) : bugList.error ? (
+                <ErrorBlock message={bugList.error} onRetry={bugList.reload} />
+              ) : (
+                <div className="table-card">
+                  {bugList.items.length === 0 ? (
+                    <EmptyState
+                      icon={<CheckCircle2 size={20} />}
+                      title="暂无 BUG"
+                      description="当前项目还没有登记缺陷，保持得不错。"
+                    />
+                  ) : (
+                    <>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 82 }}>编号</th>
+                            <th>BUG 标题</th>
+                            <th style={{ width: 96 }}>严重程度</th>
+                            <th style={{ width: 92 }}>状态</th>
+                            <th style={{ width: 110 }}>负责人</th>
+                            <th style={{ width: 100 }}>提交人</th>
+                            <th style={{ width: 96 }}>更新时间</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <Pager page={bugPaging.page} pageSize={bugPaging.pageSize} total={bugPaging.total} itemLabel="个 BUG" onPageChange={bugPaging.setPage} onPageSizeChange={bugPaging.setPageSize} />
-                  </>
-                )}
-              </div>
+                        </thead>
+                        <tbody>
+                          {bugList.items.map((b) => (
+                            <tr key={b.id} onClick={() => openDrawer("bug", b.id)}>
+                              <td>
+                                <span className="code">BUG-{b.id}</span>
+                              </td>
+                              <td>
+                                <div className="cell-main">
+                                  <span className="cell-title">{b.title}</span>
+                                  <span className="cell-sub">
+                                    {b.requirement ? `关联 REQ-${b.requirement.id}` : "未关联需求"}
+                                    {b.environment ? ` · ${b.environment}` : ""}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                <StatusPill group="bug_severity" value={b.severity} />
+                              </td>
+                              <td>
+                                <StatusPill group="bug_status" value={b.status} />
+                              </td>
+                              <td>
+                                {b.assignee ? (
+                                  <span className="row" style={{ gap: 5 }}>
+                                    <Avatar user={b.assignee} size="xs" /> {b.assignee.name}
+                                  </span>
+                                ) : (
+                                  <span className="muted">未分配</span>
+                                )}
+                              </td>
+                              <td>
+                                <span className="row" style={{ gap: 5 }}>
+                                  <Avatar user={b.reporter} size="xs" /> {b.reporter?.name ?? "—"}
+                                </span>
+                              </td>
+                              <td>
+                                <span className="muted" style={{ fontSize: 11.5 }}>{timeAgo(b.updated_at)}</span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <Pager page={bugList.page} pageSize={bugList.pageSize} total={bugList.total} itemLabel="个 BUG" onPageChange={bugList.setPage} onPageSizeChange={bugList.setPageSize} />
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
 

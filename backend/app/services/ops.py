@@ -15,6 +15,7 @@ from .. import models, schemas
 from ..auth import current_user_id_var
 from ..config import settings
 from ..constants import (
+    AUDIT_CATEGORIES,
     BUG_SEVERITIES,
     BUG_STATUSES,
     ENTITY_LABELS,
@@ -28,6 +29,7 @@ from ..constants import (
     TASK_STATUSES,
 )
 from ..utils import local_today, utcnow
+from . import audit
 from . import serializers as ser
 from .tx import commit as _commit
 
@@ -150,6 +152,21 @@ def log_activity(
         created_at=utcnow(),
     )
     db.add(activity)
+    # 所有业务操作（UI / REST / AI 工具 / 外部 Agent）同时写入管理员审计日志，
+    # commit=False：由调用方随业务写入一起提交，保证事务一致。
+    category = "comment" if action.startswith("评论") else entity_type
+    if category not in AUDIT_CATEGORIES:
+        category = "other"
+    audit.record(
+        db,
+        action=action,
+        category=category,
+        detail=detail,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        user_id=actor_id,
+        commit=False,
+    )
     return activity
 
 
@@ -963,8 +980,7 @@ def delete_task(db: Session, task_id: int, actor_id: int | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def list_bugs(
-    db: Session,
+def _bug_conditions(
     *,
     project_id: int | None = None,
     status: str | None = None,
@@ -972,12 +988,8 @@ def list_bugs(
     priority: str | None = None,
     assignee_id: int | None = None,
     q: str | None = None,
-    limit: int | None = None,
-    offset: int = 0,
-) -> tuple[list[models.Bug], int]:
-    stmt = select(models.Bug).options(*BUG_LOADS)
-    count_stmt = select(func.count(models.Bug.id))
-    conditions = []
+) -> list[Any]:
+    conditions: list[Any] = []
     if project_id:
         conditions.append(models.Bug.project_id == project_id)
     if status:
@@ -994,6 +1006,31 @@ def list_bugs(
     if q and q.strip():
         kw = f"%{q.strip()}%"
         conditions.append(or_(models.Bug.title.like(kw), models.Bug.description.like(kw), models.Bug.steps.like(kw)))
+    return conditions
+
+
+def list_bugs(
+    db: Session,
+    *,
+    project_id: int | None = None,
+    status: str | None = None,
+    severity: str | None = None,
+    priority: str | None = None,
+    assignee_id: int | None = None,
+    q: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> tuple[list[models.Bug], int]:
+    stmt = select(models.Bug).options(*BUG_LOADS)
+    count_stmt = select(func.count(models.Bug.id))
+    conditions = _bug_conditions(
+        project_id=project_id,
+        status=status,
+        severity=severity,
+        priority=priority,
+        assignee_id=assignee_id,
+        q=q,
+    )
     for cond in conditions:
         stmt = stmt.where(cond)
         count_stmt = count_stmt.where(cond)
@@ -1003,6 +1040,45 @@ def list_bugs(
     items = list(db.scalars(stmt).unique().all())
     total = db.scalar(count_stmt) or 0
     return items, total
+
+
+def bug_stats(
+    db: Session,
+    *,
+    project_id: int | None = None,
+    status: str | None = None,
+    severity: str | None = None,
+    priority: str | None = None,
+    assignee_id: int | None = None,
+    q: str | None = None,
+) -> schemas.BugStats:
+    """按当前筛选条件聚合 BUG 统计（与分页无关，供列表页顶部指标卡使用）。"""
+    conditions = _bug_conditions(
+        project_id=project_id,
+        status=status,
+        severity=severity,
+        priority=priority,
+        assignee_id=assignee_id,
+        q=q,
+    )
+    stmt = (
+        select(models.Bug.status, models.Bug.severity, func.count(models.Bug.id))
+        .where(*conditions)
+        .group_by(models.Bug.status, models.Bug.severity)
+    )
+    stats = schemas.BugStats()
+    for status_value, severity_value, count in db.execute(stmt).all():
+        count = int(count or 0)
+        stats.total += count
+        if status_value in ("open", "confirmed"):
+            stats.open += count
+            if severity_value in ("blocker", "critical"):
+                stats.critical += count
+        elif status_value == "resolved":
+            stats.resolved += count
+        elif status_value == "closed":
+            stats.closed += count
+    return stats
 
 
 def get_bug(db: Session, bug_id: int) -> models.Bug:
@@ -1459,6 +1535,7 @@ def get_meta(db: Session) -> schemas.MetaOut:
             "project_status": PROJECT_STATUSES,
         },
         colors=PROJECT_COLORS,
+        audit_categories=AUDIT_CATEGORIES,
     )
 
 
@@ -1548,23 +1625,36 @@ def ai_status_out(db: Session) -> schemas.AIStatusOut:
 
 def update_ai_settings(db: Session, data: dict[str, Any]) -> schemas.AISettingsOut:
     row = get_ai_setting_row(db)
+    changes: list[str] = []
     if data.get("base_url"):
         base_url = data["base_url"].strip().rstrip("/")
         if not base_url.startswith(("http://", "https://")):
             raise OpError("Base URL 需以 http:// 或 https:// 开头")
         row.base_url = base_url
+        changes.append(f"Base URL={base_url}")
     if data.get("model"):
         row.model = data["model"].strip()
+        changes.append(f"模型={row.model}")
     if "reasoning_effort" in data:
         effort = (data.get("reasoning_effort") or "").strip().lower()
         if effort not in REASONING_EFFORTS:
             raise OpError("思考强度取值无效，可选：默认、none、low、medium、high、max")
         row.reasoning_effort = effort
+        changes.append(f"思考强度={effort or '默认'}")
     if data.get("clear_api_key"):
         row.api_key = ""
+        changes.append("清除 API Key")
     elif data.get("api_key"):
         row.api_key = data["api_key"].strip()
+        changes.append("更新 API Key")
     row.updated_at = utcnow()
+    audit.record(
+        db,
+        action="保存模型设置",
+        category="ai",
+        detail=" · ".join(changes) or "无变更",
+        commit=False,
+    )
     _commit(db)
     return ai_settings_out(db)
 
@@ -1598,6 +1688,14 @@ def create_token(db: Session, name: str, created_by_id: int | None = None) -> tu
         created_at=utcnow(),
     )
     db.add(token)
+    audit.record(
+        db,
+        action="创建 API 令牌",
+        category="token",
+        detail=f"「{token.name}」({token.prefix})",
+        user_id=created_by_id,
+        commit=False,
+    )
     _commit(db)
     db.refresh(token)
     return token, raw
@@ -1609,6 +1707,13 @@ def revoke_token(db: Session, token_id: int) -> None:
         raise OpError("令牌不存在", 404)
     if token.revoked_at is None:
         token.revoked_at = utcnow()
+        audit.record(
+            db,
+            action="撤销 API 令牌",
+            category="token",
+            detail=f"「{token.name}」({token.prefix})",
+            commit=False,
+        )
         _commit(db)
 
 

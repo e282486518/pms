@@ -37,6 +37,8 @@ export interface ProjectStats {
   progress: number;
   done_hours: number;
   estimate_hours: number;
+  task_status_counts: Record<string, number>;
+  requirement_status_counts: Record<string, number>;
 }
 
 export interface Project {
@@ -161,6 +163,18 @@ export interface BugDetail extends Bug {
   comments: Comment[];
 }
 
+export interface BugStats {
+  total: number;
+  open: number;
+  critical: number;
+  resolved: number;
+  closed: number;
+}
+
+export interface BugList extends ListResponse<Bug> {
+  stats: BugStats;
+}
+
 export interface Activity {
   id: number;
   entity_type: EntityType;
@@ -223,6 +237,7 @@ export interface Meta {
   entity_labels: Record<string, string>;
   enums: Record<string, string[]>;
   colors: string[];
+  audit_categories?: Record<string, string>;
 }
 
 export interface AIStatus {
@@ -301,4 +316,29 @@ export interface ImageUploadResult {
   key: string;
   name: string;
   size: number;
+}
+
+export interface AuditLog {
+  id: number;
+  created_at: string;
+  user_id: number | null;
+  user_name: string;
+  category: string;
+  action: string;
+  detail: string;
+  entity_type: string;
+  entity_id: number;
+  method: string;
+  path: string;
+  status_code: number;
+  ip: string;
+  request_id: string;
+}
+
+export interface AuditLogQuery {
+  q?: string;
+  category?: string;
+  user_id?: number;
+  limit?: number;
+  offset?: number;
 }

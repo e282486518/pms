@@ -1,0 +1,19 @@
+services:
+  pms:
+    build: .
+    container_name: feizhou-pms
+    ports:
+      - "8000:8000"
+    # 可选：复制 backend/.env.example 为 backend/.env 后自动注入配置
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      APP_TZ: Asia/Shanghai
+    volumes:
+      # SQLite 数据持久化；若使用 MySQL，可通过 DATABASE_URL 指向外部数据库
+      - pms-data:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  pms-data:

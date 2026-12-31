@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_SQLITE_URL
     cors_origins: str = "*"
 
+    # 运行日志（控制台始终输出；LOG_FILE 设置后同时写入文件，相对路径基于 backend/）
+    log_level: str = "INFO"
+    log_file: str = ""
+
     # OpenAI 兼容模型（默认 DeepSeek）。留空则 AI 助手自动使用内置本地模式。
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"

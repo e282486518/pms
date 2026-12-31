@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,9 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from .auth import AuthContextMiddleware, require_user
 from .config import PROJECT_DIR, settings
 from .database import init_db
-from .routers import agent, ai, auth, bugs, core, projects, requirements, tasks, uploads, users
+from .logging_setup import setup_logging
+from .routers import agent, ai, audit, auth, bugs, core, projects, requirements, tasks, uploads, users
 from .seed import seed_if_empty
 from .services.ops import OpError
+
+setup_logging()
+logger = logging.getLogger("pms.app")
 
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
 
@@ -20,7 +25,9 @@ FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
 async def lifespan(_app: FastAPI):
     init_db()
     seed_if_empty()
+    logger.info("飞舟 PMS 已启动（数据库：%s）", settings.resolved_database_url)
     yield
+    logger.info("飞舟 PMS 已停止")
 
 
 DESCRIPTION = """
@@ -31,11 +38,13 @@ DESCRIPTION = """
 - **外部 Agent 接入**：通过 `X-API-Key` 读取任务、认领、提交完成说明，接入指南见 `/api/agent/guide`。
 - **鉴权方式**：除登录、健康检查、Agent API 与文档外，站点 REST API 都需要 `Authorization: Bearer <登录 token>`（Swagger 右上角 Authorize 可填入登录返回的 token）。
 - **数据层**：默认 SQLite，可通过 `DATABASE_URL` 无缝切换到 MySQL。
+- **操作日志**：登录、业务操作、管理员操作与兜底请求都会记录到操作日志（`audit_logs`），仅管理员可通过 `/api/audit-logs` 与页面「管理 → 操作日志」查询。
 """.strip()
 
 TAGS_METADATA = [
     {"name": "登录与账号", "description": "手机号 + 密码登录、退出登录、查看与修改个人资料"},
     {"name": "成员管理（仅管理员）", "description": "添加成员、编辑资料、设置管理员与重置密码、删除成员（不开放自助注册）"},
+    {"name": "操作日志（仅管理员）", "description": "管理员审计：登录、业务操作、成员管理、模型设置、令牌等操作记录查询"},
     {"name": "站点", "description": "当前用户、元数据、个人看板聚合、全局搜索"},
     {"name": "项目", "description": "项目 CRUD 与进度统计"},
     {"name": "需求", "description": "需求 CRUD、验收标准、关联任务与评论"},
@@ -82,8 +91,9 @@ def create_app() -> FastAPI:
     # 需要登录的路由：所有业务接口
     for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router, uploads.router):
         app.include_router(router, dependencies=[Depends(require_user)])
-    # 管理员专属：成员管理
+    # 管理员专属：成员管理与操作日志
     app.include_router(users.router)
+    app.include_router(audit.router)
 
     @app.get("/llms.txt", include_in_schema=False)
     def llms_txt(request: Request):

@@ -14,6 +14,7 @@ import { TasksPage } from "./pages/TasksPage";
 import { BugsPage } from "./pages/BugsPage";
 import { AIPage } from "./pages/AIPage";
 import { UsersPage } from "./pages/UsersPage";
+import { AuditLogPage } from "./pages/AuditLogPage";
 
 function BootMark() {
   return (
@@ -107,6 +108,7 @@ export default function App() {
               <Route path="/bugs" element={<BugsPage />} />
               <Route path="/ai" element={<AIPage />} />
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/audit-logs" element={<AuditLogPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>

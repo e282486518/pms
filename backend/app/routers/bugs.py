@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from .. import schemas
 from ..database import get_db
 from ..services import ops, serializers as ser
+from .common import register_comment_routes
 
 router = APIRouter(prefix="/api/bugs", tags=["BUG"])
 
@@ -36,7 +37,16 @@ def list_bugs(
         limit=limit,
         offset=offset,
     )
-    return schemas.BugList(items=[ser.bug_out(b) for b in items], total=total)
+    stats = ops.bug_stats(
+        db,
+        project_id=project_id,
+        status=status,
+        severity=severity,
+        priority=priority,
+        assignee_id=resolved_assignee,
+        q=q,
+    )
+    return schemas.BugList(items=[ser.bug_out(b) for b in items], total=total, stats=stats)
 
 
 @router.post("", response_model=schemas.BugDetail, status_code=201, summary="提交 BUG")
@@ -64,14 +74,10 @@ def delete_bug(bug_id: int, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
-@router.get("/{bug_id}/comments", response_model=list[schemas.CommentOut], summary="BUG 评论列表")
-def list_bug_comments(bug_id: int, db: Session = Depends(get_db)):
-    ops.get_bug(db, bug_id)
-    return [ser.comment_out(c) for c in ops.get_comments(db, "bug", bug_id)]
-
-
-@router.post("/{bug_id}/comments", response_model=schemas.CommentOut, status_code=201, summary="发表 BUG 评论")
-def add_bug_comment(bug_id: int, payload: schemas.CommentCreate, db: Session = Depends(get_db)):
-    ops.get_bug(db, bug_id)
-    user_id = payload.user_id or ops.get_current_user(db).id
-    return ser.comment_out(ops.add_comment(db, "bug", bug_id, payload.content, user_id=user_id))
+register_comment_routes(
+    router,
+    entity_type="bug",
+    id_param="bug_id",
+    label="BUG",
+    loader=ops.get_bug,
+)

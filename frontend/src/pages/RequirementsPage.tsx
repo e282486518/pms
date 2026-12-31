@@ -1,24 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { BookOpen, Plus, Search, Sparkles } from "lucide-react";
 import { Button, Input } from "@openuidev/react-ui";
 import { api } from "../lib/api";
-import { errorMessage, useApp } from "../lib/store";
-import { useDebounced, useOpenFromQuery } from "../lib/hooks";
+import { useApp } from "../lib/store";
+import { useAssigneeOptions, useDebounced, useEnumOptions, useOpenFromQuery, useProjectOptions, useServerPagedList } from "../lib/hooks";
 import { labelOf, parseChecklist, timeAgo } from "../lib/format";
-import type { Requirement } from "../lib/types";
+import type { ListResponse, Requirement } from "../lib/types";
 import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, SelectField, Spinner, StatusPill } from "../components/ui";
 
 export function RequirementsPage() {
   const { version, meta, openForm, openDrawer } = useApp();
   const navigate = useNavigate();
   useOpenFromQuery("requirement");
-
-  const [items, setItems] = useState<Requirement[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const defaultAssignee = meta?.current_user.id ? String(meta.current_user.id) : "all";
   const [projectId, setProjectId] = useState("all");
@@ -28,61 +22,25 @@ export function RequirementsPage() {
   const [assignee, setAssignee] = useState<string>(() => defaultAssignee);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 240);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
 
-  const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  useEffect(() => {
-    api.projects
-      .list()
-      .then((res) => setProjects(res.items.map((p) => ({ id: p.id, name: p.name }))))
-      .catch(() => setProjects([]));
-  }, [version]);
-
-  const load = useCallback(async () => {
-    setFetching(true);
-    try {
-      const res = await api.requirements.list({
+  const list = useServerPagedList<ListResponse<Requirement>>(
+    ({ limit, offset }) =>
+      api.requirements.list({
         project_id: projectId === "all" ? undefined : Number(projectId),
         status: status === "all" ? undefined : status,
         priority: priority === "all" ? undefined : priority,
         assignee: assignee === "all" ? undefined : assignee,
         q: debouncedQuery.trim() || undefined,
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-      });
-      setItems(res.items);
-      setTotal(res.total);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
-      setFetching(false);
-    }
-  }, [projectId, status, priority, assignee, debouncedQuery, page, pageSize]);
-
-  useEffect(() => {
-    void load();
-  }, [load, version]);
-
-  // 筛选条件变化时回到第一页
-  useEffect(() => {
-    setPage(1);
-  }, [projectId, status, priority, assignee, debouncedQuery]);
-
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  useEffect(() => {
-    if (page > pages) setPage(pages);
-  }, [page, pages]);
-
-  const projectOptions = useMemo(() => [{ value: "all", label: "全部项目" }, ...projects.map((p) => ({ value: String(p.id), label: p.name }))], [projects]);
-  const statusOptions = useMemo(() => [{ value: "all", label: "全部状态" }, ...(meta?.enums?.requirement_status ?? []).map((v) => ({ value: v, label: labelOf(meta, "requirement_status", v) }))], [meta]);
-  const priorityOptions = useMemo(() => [{ value: "all", label: "全部优先级" }, ...(meta?.enums?.priority ?? []).map((v) => ({ value: v, label: labelOf(meta, "priority", v) }))], [meta]);
-  const assigneeOptions = useMemo(
-    () => [{ value: "all", label: "全部负责人" }, ...(meta?.users ?? []).map((u) => ({ value: String(u.id), label: u.name + (u.is_ai ? "（AI）" : "") }))],
-    [meta],
+        limit,
+        offset,
+      }),
+    { resetKey: JSON.stringify([projectId, status, priority, assignee, debouncedQuery]), reloadKey: version },
   );
+
+  const projectOptions = useProjectOptions(version, "全部项目");
+  const statusOptions = useEnumOptions(meta, "requirement_status", "requirement_status", "全部状态");
+  const priorityOptions = useEnumOptions(meta, "priority", "priority", "全部优先级");
+  const assigneeOptions = useAssigneeOptions(meta, "全部负责人");
 
   const hasFilters = projectId !== "all" || status !== "all" || priority !== "all" || assignee !== defaultAssignee || query.trim() !== "";
   const resetFilters = () => {
@@ -91,7 +49,6 @@ export function RequirementsPage() {
     setPriority("all");
     setAssignee(defaultAssignee);
     setQuery("");
-    setPage(1);
   };
 
   return (
@@ -100,7 +57,7 @@ export function RequirementsPage() {
         <div className="page-header">
           <div className="page-header-main">
             <h1 className="page-title">需求</h1>
-            <p className="page-subtitle">默认展示当前登录成员负责的需求（可切换负责人查看全部）；记录想法、澄清范围与验收标准，确认后可交给 AI 拆解为任务。当前 {total} 条结果。</p>
+            <p className="page-subtitle">默认展示当前登录成员负责的需求（可切换负责人查看全部）；记录想法、澄清范围与验收标准，确认后可交给 AI 拆解为任务。当前 {list.total} 条结果。</p>
           </div>
           <div className="page-actions">
             <Button variant="secondary" size="small" iconLeft={<Sparkles size={14} />} onClick={() => navigate("/ai?prompt=" + encodeURIComponent("帮我澄清一个新需求") + "&auto=1")}>
@@ -125,7 +82,7 @@ export function RequirementsPage() {
             )}
           </div>
           <div className="toolbar-right">
-            {fetching && <Spinner size={13} />}
+            {list.fetching && <Spinner size={13} />}
             <div className="toolbar-search">
               <Search size={14} />
               <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索需求标题或描述…" aria-label="搜索需求" />
@@ -133,13 +90,13 @@ export function RequirementsPage() {
           </div>
         </div>
 
-        {loading ? (
+        {list.loading ? (
           <PageLoading rows={4} />
-        ) : error ? (
-          <ErrorBlock message={error} onRetry={() => void load()} />
+        ) : list.error ? (
+          <ErrorBlock message={list.error} onRetry={list.reload} />
         ) : (
           <div className="table-card">
-            {items.length === 0 ? (
+            {list.items.length === 0 ? (
               <EmptyState
                 icon={<BookOpen size={20} />}
                 title={hasFilters ? "没有符合条件的需求" : "还没有需求"}
@@ -173,7 +130,7 @@ export function RequirementsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {items.map((r) => {
+                      {list.items.map((r) => {
                         const pct = r.task_total ? Math.round((r.task_done / r.task_total) * 100) : 0;
                         const acCount = parseChecklist(r.acceptance_criteria).length;
                         return (
@@ -232,15 +189,12 @@ export function RequirementsPage() {
                   </table>
                 </div>
                 <Pager
-                  page={page}
-                  pageSize={pageSize}
-                  total={total}
+                  page={list.page}
+                  pageSize={list.pageSize}
+                  total={list.total}
                   itemLabel="条需求"
-                  onPageChange={setPage}
-                  onPageSizeChange={(n) => {
-                    setPageSize(n);
-                    setPage(1);
-                  }}
+                  onPageChange={list.setPage}
+                  onPageSizeChange={list.setPageSize}
                 />
               </>
             )}
