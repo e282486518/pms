@@ -36,4 +36,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 # 环境变量（按需通过 docker run -e 或 docker compose 注入）：
 #   DATABASE_URL、APP_TZ、LOG_LEVEL、LOG_FILE、LLM_*、OSS_* 等，详见 backend/.env.example
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --proxy-headers / --forwarded-allow-ips=*：在 Nginx 等反向代理后正确记录客户端真实 IP（审计日志 / 请求日志）
+# 注意：容器 8000 端口不要直接暴露到公网，仅由反向代理访问（详见 docs/DEPLOYMENT.md）
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

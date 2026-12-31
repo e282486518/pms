@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ScrollText, Search } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useDebounced, useServerPagedList } from "../lib/hooks";

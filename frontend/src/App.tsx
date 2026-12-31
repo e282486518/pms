@@ -1,20 +1,23 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { ArrowLeft, ShieldAlert } from "lucide-react";
-import { Button } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
 import { AppProvider, useApp } from "./lib/store";
 import { BrandMark } from "./components/Brand";
 import { Layout } from "./components/Layout";
 import { AppOverlays } from "./components/overlays";
 import { LoginPage } from "./pages/LoginPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { ProjectsPage } from "./pages/ProjectsPage";
-import { ProjectDetailPage } from "./pages/ProjectDetailPage";
-import { RequirementsPage } from "./pages/RequirementsPage";
-import { TasksPage } from "./pages/TasksPage";
-import { BugsPage } from "./pages/BugsPage";
-import { AIPage } from "./pages/AIPage";
-import { UsersPage } from "./pages/UsersPage";
-import { AuditLogPage } from "./pages/AuditLogPage";
+
+// 页面按路由懒加载：首屏只加载登录页 / 布局所需代码
+const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+const ProjectDetailPage = lazy(() => import("./pages/ProjectDetailPage").then((m) => ({ default: m.ProjectDetailPage })));
+const RequirementsPage = lazy(() => import("./pages/RequirementsPage").then((m) => ({ default: m.RequirementsPage })));
+const TasksPage = lazy(() => import("./pages/TasksPage").then((m) => ({ default: m.TasksPage })));
+const BugsPage = lazy(() => import("./pages/BugsPage").then((m) => ({ default: m.BugsPage })));
+const AIPage = lazy(() => import("./pages/AIPage").then((m) => ({ default: m.AIPage })));
+const UsersPage = lazy(() => import("./pages/UsersPage").then((m) => ({ default: m.UsersPage })));
+const AuditLogPage = lazy(() => import("./pages/AuditLogPage").then((m) => ({ default: m.AuditLogPage })));
 
 function BootMark() {
   return (
@@ -72,7 +75,11 @@ function AuthGate() {
     }
     return <BootScreen />;
   }
-  return <Outlet />;
+  return (
+    <Suspense fallback={<BootScreen text="正在加载页面…" />}>
+      <Outlet />
+    </Suspense>
+  );
 }
 
 function NotFoundPage() {

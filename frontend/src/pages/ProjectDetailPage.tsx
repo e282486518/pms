@@ -19,13 +19,14 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import { Button } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { useServerPagedList } from "../lib/hooks";
 import { dueInfo, fmtDate, fmtDateTime, fmtRange, labelOf, parseChecklist, priorityColor, timeAgo } from "../lib/format";
 import type { Activity, Bug, Comment, ListResponse, Project, Requirement, Task } from "../lib/types";
-import { Avatar, EmptyState, ErrorBlock, Markdown, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
+import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
+import { Markdown } from "../components/Markdown";
 import { CommentSection } from "../components/drawers";
 
 type TabKey = "overview" | "requirements" | "tasks" | "bugs" | "activities";

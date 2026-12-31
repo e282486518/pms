@@ -25,12 +25,14 @@ import {
   User as UserIcon,
   X,
 } from "lucide-react";
-import { Button, TextArea } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { TextArea } from "@openuidev/react-ui/TextArea";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { dueInfo, fmtDate, fmtDateTime, labelOf, parseChecklist, stripMarkdown, timeAgo } from "../lib/format";
 import type { BugDetail, Comment, RequirementDetail, TaskDetail } from "../lib/types";
-import { Avatar, DrawerShell, ErrorBlock, InfoRow, Markdown, PriorityLabel, ProjectTag, Spinner, StatusPill } from "./ui";
+import { Avatar, DrawerShell, ErrorBlock, InfoRow, PriorityLabel, ProjectTag, Spinner, StatusPill } from "./ui";
+import { Markdown } from "./Markdown";
 import { MarkdownImageButton } from "./MarkdownImageButton";
 
 export function EntityDrawers() {

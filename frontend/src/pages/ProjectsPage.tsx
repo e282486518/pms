@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, FolderKanban, FolderPlus, Plus, Search } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { dueInfo, fmtDate, labelOf } from "../lib/format";

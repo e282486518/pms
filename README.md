@@ -116,7 +116,8 @@ docker run -d --name feizhou-pms -p 8000:8000 \
 
 - 默认使用容器内 SQLite（数据卷 `pms-data` 挂载到 `/app/backend/data` 持久化）；生产建议通过 `DATABASE_URL` 指向 MySQL。
 - 通过 `-e` 或 `docker-compose.yml` 注入 `LLM_API_KEY`、`OSS_*`、`LOG_LEVEL`、`LOG_FILE` 等环境变量；`backend/.env` 不会被烘焙进镜像。
-- 镜像内置 `HEALTHCHECK`（探测 `/api/health`）。
+- 镜像内置 `HEALTHCHECK`（探测 `/api/health`，该接口会执行数据库 `SELECT 1` 探测，异常返回 503）。
+- `docker-compose.yml` 默认把日志写入命名卷 `pms-logs`（`/app/backend/logs/pms.log`）并限制容器日志轮转；生产 HTTPS / Nginx 反向代理与集中日志采集（Promtail / Fluent Bit / Filebeat）示例见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
 
 ### 可选：前端开发模式
 
@@ -370,7 +371,7 @@ pms/
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
 │   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / agent / common（共享评论路由）
-│   ├── tests/                 # pytest 端到端测试（5 个文件、24 项）
+│   ├── tests/                 # pytest 端到端测试（6 个文件、29 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
@@ -385,6 +386,9 @@ pms/
 │   └── migrate_to_mysql.py    # SQLite → MySQL 数据迁移脚本（保留 ID、校验行数）
 ├── start.bat / start.sh
 ├── Dockerfile / .dockerignore / docker-compose.yml  # 容器化部署
+├── docs/
+│   ├── DEPLOYMENT.md          # HTTPS / Nginx 反向代理与日志采集指南
+│   └── OPTIMIZATION_ROADMAP.md # 后续优化清单
 └── README.md
 ```
 
@@ -469,13 +473,14 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 24 passed（5 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 29 passed（6 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
 #            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
 #            AI 工具审批、只读守卫与事务回滚 / 审批卡片 approve 与 reject 接口 /
 #            Markdown 图片内容与上传接口 / 操作日志（仅管理员、覆盖业务与登录记录、不落密码） /
-#            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计
+#            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计 /
+#            健康检查数据库探测 / 项目列表分页与统计 / 项目轻量选项接口 / 看板列表与统计一致性 / AI 会话消息数聚合
 
 # 前端类型检查与构建
 cd frontend
@@ -516,7 +521,7 @@ npm run build
 - 更细粒度角色 / 项目成员权限、多工作区、通知（站内 / 飞书 / 邮件）
 - 密码哈希与登录限流、会话管理页（查看 / 踢出其他设备）
 - 附件、@ 提及、需求父子拆分、迭代与里程碑、工时报表
-- 更完整的性能与工程化优化项见 [`docs/OPTIMIZATION_ROADMAP.md`](docs/OPTIMIZATION_ROADMAP.md)（密码哈希、登录限流、异步阻塞、聚合查询、前端分包、Alembic、测试与 CI 等）
+- 更完整的性能与工程化优化项见 [`docs/OPTIMIZATION_ROADMAP.md`](docs/OPTIMIZATION_ROADMAP.md)（密码哈希、登录限流、异步阻塞、全文搜索、Alembic、多进程部署、测试与 CI 等）；部署相关见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 - MCP Server 封装（复用现有工具定义），让本地编程助手零配置接入
 - 基于 OpenUI Lang 的生成式报表 / 仪表盘，让 AI 直接生成可交互的经营视图
 - 生产部署：Alembic 迁移、PostgreSQL / MySQL 高可用、对象存储与审计日志

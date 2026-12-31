@@ -199,7 +199,7 @@ class AISession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     messages: Mapped[list["AIMessage"]] = relationship(
-        back_populates="session", cascade="all, delete-orphan", order_by="AIMessage.id"
+        back_populates="session", cascade="all, delete-orphan", passive_deletes=True, order_by="AIMessage.id"
     )
 
 

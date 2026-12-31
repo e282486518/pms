@@ -18,7 +18,8 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { copyText, fmtDateTime, timeAgo } from "../lib/format";

@@ -14,7 +14,7 @@ import {
   Sparkles,
   Timer,
 } from "lucide-react";
-import { Button } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { dueInfo, fmtDate, greeting, labelOf, priorityColor, timeAgo, todayHeader } from "../lib/format";

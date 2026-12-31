@@ -174,6 +174,19 @@ class ProjectList(BaseModel):
     total: int
 
 
+class ProjectOption(BaseModel):
+    id: int
+    name: str
+    key: str
+    color: str
+    status: str
+
+
+class ProjectOptionList(BaseModel):
+    items: list[ProjectOption]
+    total: int
+
+
 # ---------- 需求 ----------
 
 

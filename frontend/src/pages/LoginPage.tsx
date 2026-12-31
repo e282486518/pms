@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ArrowRight, CheckCircle2, KeyRound, Layers, ListChecks, Phone, ShieldCheck, Sparkles } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { BrandMark } from "../components/Brand";
 import { errorMessage, useApp } from "../lib/store";
 import { Spinner } from "../components/ui";

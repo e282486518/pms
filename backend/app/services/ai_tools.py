@@ -139,6 +139,7 @@ def _overview_data(db: Session) -> dict:
     reqs, _ = ops.list_requirements(db, limit=200)
     bugs, _ = ops.list_bugs(db, limit=200)
     projects = ops.list_projects(db)
+    project_stats = ops.project_stats_map(db, [p.id for p in projects])
     return {
         "today": today.isoformat(),
         "current_user": ser.user_out(me).model_dump(mode="json"),
@@ -155,7 +156,13 @@ def _overview_data(db: Session) -> dict:
             "ai_todo_tasks": len(ai_todo),
         },
         "projects": [
-            {"id": p.id, "name": p.name, "key": p.key, "status": p.status, "progress": ser.project_stats(p).progress}
+            {
+                "id": p.id,
+                "name": p.name,
+                "key": p.key,
+                "status": p.status,
+                "progress": project_stats[p.id].progress if p.id in project_stats else 0,
+            }
             for p in projects
         ],
         "my_tasks": [
@@ -278,9 +285,10 @@ def _dispatch(db: Session, name: str, args: dict[str, Any]) -> dict:
         if name == "list_projects":
             status = _clean_filter(args.get("status"))
             projects = ops.list_projects(db, status=status, q=_nullable(args.get("keyword")))
+            stats_map = ops.project_stats_map(db, [p.id for p in projects])
             items = []
             for p in projects:
-                out = _dump(ser.project_out(p))
+                out = _dump(ser.project_out(p, stats_map.get(p.id)))
                 items.append(out)
             summary = f"共 {len(items)} 个项目：" + "；".join(
                 f"PRJ-{i['id']} {i['name']}（{LABELS['project_status'].get(i['status'], i['status'])}，进度 {i['stats']['progress']}%）" for i in items
@@ -299,7 +307,8 @@ def _dispatch(db: Session, name: str, args: dict[str, Any]) -> dict:
                 "color": args.get("color") or "#3E5C8A",
             }
             project = ops.create_project(db, data, actor_id=current.id)
-            out = _dump(ser.project_out(project))
+            stats = ops.project_stats_map(db, [project.id])
+            out = _dump(ser.project_out(project, stats.get(project.id)))
             return _ok(f"已创建项目 PRJ-{project.id}「{project.name}」（标识 {project.key}）", {"item": out}, f"/projects/{project.id}")
 
         if name == "update_project":
@@ -316,7 +325,8 @@ def _dispatch(db: Session, name: str, args: dict[str, Any]) -> dict:
                 owner = _user_ref(db, args["owner"])
                 data["owner_id"] = owner.id if owner else None
             project = ops.update_project(db, ref.id, data, actor_id=ai_id)
-            out = _dump(ser.project_out(project))
+            stats = ops.project_stats_map(db, [project.id])
+            out = _dump(ser.project_out(project, stats.get(project.id)))
             return _ok(f"已更新项目 PRJ-{project.id}「{project.name}」", {"item": out}, f"/projects/{project.id}")
 
         if name == "delete_project":

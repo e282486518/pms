@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Columns3, List as ListIcon, Plus, Search, Sparkles, SquareCheckBig } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { useAssigneeOptions, useDebounced, useEnumOptions, useOpenFromQuery, useProjectOptions, useServerPagedList } from "../lib/hooks";

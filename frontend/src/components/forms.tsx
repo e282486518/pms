@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Info, Sparkles } from "lucide-react";
-import { Button, Input, TextArea } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
+import { TextArea } from "@openuidev/react-ui/TextArea";
 import { api, type BugInput, type ProjectInput, type RequirementInput, type TaskInput } from "../lib/api";
 import { errorMessage, useApp, type FormState } from "../lib/store";
 import { labelOf } from "../lib/format";
-import type { Project, Requirement } from "../lib/types";
+import type { ProjectOption, Requirement } from "../lib/types";
 import { Field, Modal, SelectField, Spinner, type SelectOption } from "./ui";
 import { MarkdownImageButton } from "./MarkdownImageButton";
 
@@ -21,7 +23,7 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
   const { type, mode, id, defaults } = form;
   const isEdit = mode === "edit" && !!id;
 
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [reqs, setReqs] = useState<Requirement[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -68,7 +70,7 @@ function EntityFormInner({ form, onClose }: { form: FormState; onClose: () => vo
       setError(null);
       setLoadError(null);
       try {
-        const projectList = (await api.projects.list()).items;
+        const projectList = (await api.projects.options()).items;
         if (cancelled) return;
         setProjects(projectList);
 

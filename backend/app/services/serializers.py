@@ -53,44 +53,8 @@ def activity_out(a: models.Activity) -> schemas.ActivityOut:
     )
 
 
-def project_stats(project: models.Project) -> schemas.ProjectStats:
-    reqs = list(project.requirements)
-    tasks = list(project.tasks)
-    bugs = list(project.bugs)
-
-    req_done = sum(1 for r in reqs if r.status in ("done", "closed"))
-    active_tasks = [t for t in tasks if t.status != "cancelled"]
-    tasks_done = sum(1 for t in active_tasks if t.status == "done")
-    tasks_todo = sum(1 for t in active_tasks if t.status == "todo")
-    tasks_doing = sum(1 for t in active_tasks if t.status == "doing")
-    progress = round(tasks_done / len(active_tasks) * 100) if active_tasks else 0
-
-    task_status_counts: dict[str, int] = {}
-    for t in tasks:
-        task_status_counts[t.status] = task_status_counts.get(t.status, 0) + 1
-    requirement_status_counts: dict[str, int] = {}
-    for r in reqs:
-        requirement_status_counts[r.status] = requirement_status_counts.get(r.status, 0) + 1
-
-    return schemas.ProjectStats(
-        requirements_total=len(reqs),
-        requirements_open=len(reqs) - req_done,
-        requirements_done=req_done,
-        tasks_total=len(active_tasks),
-        tasks_todo=tasks_todo,
-        tasks_doing=tasks_doing,
-        tasks_done=tasks_done,
-        bugs_total=len(bugs),
-        bugs_open=sum(1 for b in bugs if b.status in ("open", "confirmed")),
-        progress=progress,
-        done_hours=round(sum(t.consumed_hours for t in tasks), 1),
-        estimate_hours=round(sum(t.estimate_hours for t in active_tasks), 1),
-        task_status_counts=task_status_counts,
-        requirement_status_counts=requirement_status_counts,
-    )
-
-
-def project_out(project: models.Project) -> schemas.ProjectOut:
+def project_out(project: models.Project, stats: schemas.ProjectStats | None = None) -> schemas.ProjectOut:
+    """项目响应。`stats` 由 `ops.project_stats_map` 通过 SQL 聚合预先计算，避免加载全量子表。"""
     return schemas.ProjectOut(
         id=project.id,
         name=project.name,
@@ -103,7 +67,7 @@ def project_out(project: models.Project) -> schemas.ProjectOut:
         due_date=project.due_date,
         created_at=project.created_at,
         updated_at=project.updated_at,
-        stats=project_stats(project),
+        stats=stats or schemas.ProjectStats(),
     )
 
 

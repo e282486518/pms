@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from .. import models
+from .. import models, schemas
 from ..constants import LABELS
 from ..utils import local_today, relative_day
 from . import ops
@@ -319,12 +319,13 @@ def _bug_list_text(bugs: list[models.Bug], total: int, scope_label: str) -> str:
     return text
 
 
-def _project_list_text(projects: list[models.Project]) -> str:
+def _project_list_text(db: Session, projects: list[models.Project]) -> str:
     if not projects:
         return "还没有项目。可以对我说「新建项目：项目名称，简介：...」。"
+    stats_map = ops.project_stats_map(db, [p.id for p in projects])
     rows = []
     for p in projects:
-        s = ser.project_stats(p)
+        s = stats_map.get(p.id) or schemas.ProjectStats()
         rows.append(
             [
                 f"PRJ-{p.id}",
@@ -928,7 +929,7 @@ async def run_local_agent(
     # 项目列表
     if "项目" in text and any(k in text for k in ["项目列表", "有哪些项目", "查看项目", "所有项目", "我的项目", "列出项目", "项目进度", "哪些项目", "看看项目", "项目情况"]):
         projects = ops.list_projects(db)
-        async for ev in _stream(_project_list_text(projects)):
+        async for ev in _stream(_project_list_text(db, projects)):
             yield ev
         yield set_ctx(None)
         yield {"event": "suggestions", "data": {"items": ["查看进行中的项目", "新建项目", "今天做什么"]}}

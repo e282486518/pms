@@ -19,7 +19,8 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { errorMessage, useApp } from "../lib/store";
 import { Avatar, Field, Modal } from "./ui";
 import { BrandMark } from "./Brand";

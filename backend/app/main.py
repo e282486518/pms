@@ -6,10 +6,11 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from .auth import AuthContextMiddleware, require_user
 from .config import PROJECT_DIR, settings
-from .database import init_db
+from .database import engine, init_db
 from .logging_setup import setup_logging
 from .routers import agent, ai, audit, auth, bugs, core, projects, requirements, tasks, uploads, users
 from .seed import seed_if_empty
@@ -81,9 +82,15 @@ def create_app() -> FastAPI:
     async def op_error_handler(_request: Request, exc: OpError):
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
-    @app.get("/api/health", tags=["站点"], summary="健康检查（无需登录）")
+    @app.get("/api/health", tags=["站点"], summary="健康检查（无需登录）", description="探测服务与数据库连接；数据库不可用时返回 503，便于容器编排与反向代理健康检查。")
     def health():
-        return {"ok": True}
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception as exc:
+            logger.error("健康检查数据库探测失败：%s", exc)
+            return JSONResponse(status_code=503, content={"ok": False, "database": "error"})
+        return {"ok": True, "database": "ok"}
 
     # 开放路由：登录、Agent API（自带 X-API-Key 鉴权）
     app.include_router(auth.router)

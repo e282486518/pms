@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import secrets
+from collections.abc import Iterable
 from datetime import timedelta
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import models, schemas
@@ -41,12 +42,8 @@ class OpError(Exception):
         self.status_code = status_code
 
 
-PROJECT_LOADS = (
-    joinedload(models.Project.owner),
-    selectinload(models.Project.requirements),
-    selectinload(models.Project.tasks),
-    selectinload(models.Project.bugs),
-)
+# 项目只加载负责人；需求 / 任务 / BUG 的统计走 project_stats_map 的 SQL 聚合
+PROJECT_LOADS = (joinedload(models.Project.owner),)
 REQUIREMENT_LOADS = (
     joinedload(models.Requirement.project),
     joinedload(models.Requirement.assignee),
@@ -215,15 +212,122 @@ def _normalize_project_key(key: str) -> str:
     return cleaned
 
 
-def list_projects(db: Session, status: str | None = None, q: str | None = None) -> list[models.Project]:
-    stmt = select(models.Project).options(*PROJECT_LOADS).order_by(models.Project.updated_at.desc())
+def _project_conditions(status: str | None = None, q: str | None = None) -> list[Any]:
+    conditions: list[Any] = []
     if status:
         _check_choice(status, PROJECT_STATUSES, "项目状态")
-        stmt = stmt.where(models.Project.status == status)
+        conditions.append(models.Project.status == status)
     if q and q.strip():
         kw = f"%{q.strip()}%"
-        stmt = stmt.where(or_(models.Project.name.like(kw), models.Project.key.like(kw), models.Project.description.like(kw)))
+        conditions.append(or_(models.Project.name.like(kw), models.Project.key.like(kw), models.Project.description.like(kw)))
+    return conditions
+
+
+def list_projects(
+    db: Session,
+    status: str | None = None,
+    q: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[models.Project]:
+    stmt = select(models.Project).options(*PROJECT_LOADS)
+    for cond in _project_conditions(status, q):
+        stmt = stmt.where(cond)
+    stmt = stmt.order_by(models.Project.updated_at.desc())
+    if limit:
+        stmt = stmt.limit(min(limit, 200)).offset(max(0, offset))
     return list(db.scalars(stmt).unique().all())
+
+
+def count_projects(db: Session, status: str | None = None, q: str | None = None) -> int:
+    stmt = select(func.count(models.Project.id))
+    for cond in _project_conditions(status, q):
+        stmt = stmt.where(cond)
+    return int(db.scalar(stmt) or 0)
+
+
+def list_project_options(db: Session) -> list[schemas.ProjectOption]:
+    """项目下拉选项：仅取 ID / 名称 / 标识 / 颜色 / 状态，不做进度与工时统计。"""
+    rows = db.execute(
+        select(
+            models.Project.id,
+            models.Project.name,
+            models.Project.key,
+            models.Project.color,
+            models.Project.status,
+        ).order_by(models.Project.updated_at.desc())
+    ).all()
+    return [
+        schemas.ProjectOption(id=row.id, name=row.name, key=row.key, color=row.color, status=row.status)
+        for row in rows
+    ]
+
+
+def project_stats_map(db: Session, project_ids: Iterable[int]) -> dict[int, schemas.ProjectStats]:
+    """按项目 ID 批量聚合需求 / 任务 / BUG 统计（SQL GROUP BY），不加载子表实体。"""
+    ids = [int(pid) for pid in dict.fromkeys(project_ids) if pid is not None]
+    if not ids:
+        return {}
+    result: dict[int, schemas.ProjectStats] = {pid: schemas.ProjectStats() for pid in ids}
+
+    req_rows = db.execute(
+        select(models.Requirement.project_id, models.Requirement.status, func.count(models.Requirement.id))
+        .where(models.Requirement.project_id.in_(ids))
+        .group_by(models.Requirement.project_id, models.Requirement.status)
+    ).all()
+    for pid, status_value, count in req_rows:
+        stats = result[pid]
+        count = int(count or 0)
+        stats.requirements_total += count
+        stats.requirement_status_counts[status_value] = stats.requirement_status_counts.get(status_value, 0) + count
+
+    task_rows = db.execute(
+        select(
+            models.Task.project_id,
+            models.Task.status,
+            func.count(models.Task.id),
+            func.coalesce(func.sum(models.Task.consumed_hours), 0.0),
+            func.coalesce(func.sum(models.Task.estimate_hours), 0.0),
+        )
+        .where(models.Task.project_id.in_(ids))
+        .group_by(models.Task.project_id, models.Task.status)
+    ).all()
+    done_hours: dict[int, float] = {}
+    estimate_hours: dict[int, float] = {}
+    for pid, status_value, count, consumed, estimate in task_rows:
+        stats = result[pid]
+        count = int(count or 0)
+        stats.task_status_counts[status_value] = stats.task_status_counts.get(status_value, 0) + count
+        done_hours[pid] = done_hours.get(pid, 0.0) + float(consumed or 0.0)
+        if status_value != "cancelled":
+            stats.tasks_total += count
+            estimate_hours[pid] = estimate_hours.get(pid, 0.0) + float(estimate or 0.0)
+            if status_value == "todo":
+                stats.tasks_todo += count
+            elif status_value == "doing":
+                stats.tasks_doing += count
+            elif status_value == "done":
+                stats.tasks_done += count
+
+    bug_rows = db.execute(
+        select(models.Bug.project_id, models.Bug.status, func.count(models.Bug.id))
+        .where(models.Bug.project_id.in_(ids))
+        .group_by(models.Bug.project_id, models.Bug.status)
+    ).all()
+    for pid, status_value, count in bug_rows:
+        stats = result[pid]
+        count = int(count or 0)
+        stats.bugs_total += count
+        if status_value in ("open", "confirmed"):
+            stats.bugs_open += count
+
+    for pid, stats in result.items():
+        stats.requirements_done = stats.requirement_status_counts.get("done", 0) + stats.requirement_status_counts.get("closed", 0)
+        stats.requirements_open = stats.requirements_total - stats.requirements_done
+        stats.done_hours = round(done_hours.get(pid, 0.0), 1)
+        stats.estimate_hours = round(estimate_hours.get(pid, 0.0), 1)
+        stats.progress = round(stats.tasks_done / stats.tasks_total * 100) if stats.tasks_total else 0
+    return result
 
 
 def get_project(db: Session, project_id: int) -> models.Project:
@@ -1351,43 +1455,128 @@ def get_comments(db: Session, entity_type: str, entity_id: int) -> list[models.C
 
 
 def get_dashboard(db: Session) -> schemas.DashboardOut:
+    """个人看板：统计与列表全部在数据库侧筛选 / 排序 / 截断，避免加载全量任务与需求。"""
     me = get_current_user(db)
     today = local_today()
-    my_tasks, _ = list_tasks(db, assignee_id=me.id, limit=200, order_by="due")
-    active_tasks = [t for t in my_tasks if t.status != "cancelled"]
-
-    def sort_key(task: models.Task):
-        order = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
-        due = task.due_date or today + timedelta(days=365)
-        return (order.get(task.priority, 9), due, -task.id)
-
-    todo = sorted([t for t in active_tasks if t.status == "todo"], key=sort_key)[:8]
-    doing = sorted([t for t in active_tasks if t.status == "doing"], key=sort_key)[:8]
-    done = sorted([t for t in active_tasks if t.status == "done"], key=lambda x: (x.completed_at is None, -(x.completed_at.timestamp() if x.completed_at else 0)))[:6]
-
-    overdue = [t for t in active_tasks if t.status in ("todo", "doing") and t.due_date and t.due_date < today]
-    due_today = [t for t in active_tasks if t.status in ("todo", "doing") and t.due_date == today]
-    due_week = [t for t in active_tasks if t.status in ("todo", "doing") and t.due_date and today <= t.due_date <= today + timedelta(days=7)]
-
-    # 我的 BUG：我负责或我提交且未关闭的
-    bug_stmt = (
-        select(models.Bug)
-        .options(*BUG_LOADS)
-        .where(
-            or_(models.Bug.assignee_id == me.id, models.Bug.reporter_id == me.id),
-            models.Bug.status.in_(["open", "confirmed"]),
-        )
-        .order_by(models.Bug.updated_at.desc())
-        .limit(6)
+    now = utcnow()
+    week_ago = now - timedelta(days=7)
+    priority_rank = case(
+        (models.Task.priority == "urgent", 0),
+        (models.Task.priority == "high", 1),
+        (models.Task.priority == "medium", 2),
+        (models.Task.priority == "low", 3),
+        else_=9,
     )
-    my_bugs = list(db.scalars(bug_stmt).unique().all())
+    my_task_conditions = (models.Task.assignee_id == me.id,)
+    open_statuses = ["todo", "doing"]
 
-    my_reqs, _ = list_requirements(db, assignee_id=me.id, limit=100)
-    req_open = [r for r in my_reqs if r.status not in ("done", "closed")]
+    status_counts = {
+        status_value: int(count or 0)
+        for status_value, count in db.execute(
+            select(models.Task.status, func.count(models.Task.id))
+            .where(*my_task_conditions)
+            .group_by(models.Task.status)
+        ).all()
+    }
+    my_todo = status_counts.get("todo", 0)
+    my_doing = status_counts.get("doing", 0)
+    my_done = status_counts.get("done", 0)
 
-    projects = list_projects(db)
-    active_projects = [p for p in projects if p.status == "active"]
-    projects_for_dash = sorted(projects, key=lambda p: (p.status != "active", p.id))[:4]
+    def _column(status_value: str, limit: int, order_by: tuple[Any, ...]) -> list[models.Task]:
+        stmt = (
+            select(models.Task)
+            .options(*TASK_LOADS)
+            .where(*my_task_conditions, models.Task.status == status_value)
+            .order_by(*order_by)
+            .limit(limit)
+        )
+        return list(db.scalars(stmt).unique().all())
+
+    todo = _column(
+        "todo",
+        8,
+        (priority_rank, models.Task.due_date.is_(None), models.Task.due_date.asc(), models.Task.id.desc()),
+    )
+    doing = _column(
+        "doing",
+        8,
+        (priority_rank, models.Task.due_date.is_(None), models.Task.due_date.asc(), models.Task.id.desc()),
+    )
+    done = _column("done", 6, (models.Task.completed_at.is_(None), models.Task.completed_at.desc(), models.Task.id.desc()))
+
+    overdue_stmt = (
+        *my_task_conditions,
+        models.Task.status.in_(open_statuses),
+        models.Task.due_date.is_not(None),
+        models.Task.due_date < today,
+    )
+    due_today_stmt = (*my_task_conditions, models.Task.status.in_(open_statuses), models.Task.due_date == today)
+    overdue_count = int(db.scalar(select(func.count(models.Task.id)).where(*overdue_stmt)) or 0)
+    due_today_count = int(db.scalar(select(func.count(models.Task.id)).where(*due_today_stmt)) or 0)
+    my_done_week = int(
+        db.scalar(
+            select(func.count(models.Task.id)).where(
+                *my_task_conditions,
+                models.Task.status == "done",
+                models.Task.completed_at.is_not(None),
+                models.Task.completed_at >= week_ago,
+            )
+        )
+        or 0
+    )
+    overdue_tasks = list(
+        db.scalars(
+            select(models.Task)
+            .where(*overdue_stmt)
+            .order_by(models.Task.due_date.asc(), models.Task.id.desc())
+            .limit(2)
+        ).all()
+    )
+    due_today_tasks = list(
+        db.scalars(
+            select(models.Task)
+            .where(*due_today_stmt)
+            .order_by(priority_rank, models.Task.id.desc())
+            .limit(2)
+        ).all()
+    )
+
+    # 我的 BUG：我负责或我提交且未关闭的；列表取前 6 条，统计使用真实总数
+    bug_conditions = (
+        or_(models.Bug.assignee_id == me.id, models.Bug.reporter_id == me.id),
+        models.Bug.status.in_(["open", "confirmed"]),
+    )
+    my_bugs = list(
+        db.scalars(
+            select(models.Bug)
+            .options(*BUG_LOADS)
+            .where(*bug_conditions)
+            .order_by(models.Bug.updated_at.desc())
+            .limit(6)
+        ).unique().all()
+    )
+    open_bugs = int(db.scalar(select(func.count(models.Bug.id)).where(*bug_conditions)) or 0)
+
+    my_requirements = int(
+        db.scalar(
+            select(func.count(models.Requirement.id)).where(
+                models.Requirement.assignee_id == me.id,
+                models.Requirement.status.notin_(["done", "closed"]),
+            )
+        )
+        or 0
+    )
+
+    active_projects = int(db.scalar(select(func.count(models.Project.id)).where(models.Project.status == "active")) or 0)
+    projects_for_dash = list(
+        db.scalars(
+            select(models.Project)
+            .options(*PROJECT_LOADS)
+            .order_by(case((models.Project.status == "active", 0), else_=1), models.Project.id)
+            .limit(4)
+        ).all()
+    )
+    projects_stats = project_stats_map(db, [p.id for p in projects_for_dash])
 
     activities = list(
         db.scalars(
@@ -1400,42 +1589,36 @@ def get_dashboard(db: Session) -> schemas.DashboardOut:
     )
 
     stats = {
-        "my_todo": len([t for t in active_tasks if t.status == "todo"]),
-        "my_doing": len([t for t in active_tasks if t.status == "doing"]),
-        "my_done_week": len(
-            [
-                t
-                for t in active_tasks
-                if t.status == "done" and t.completed_at and t.completed_at >= (utcnow() - timedelta(days=7))
-            ]
-        ),
-        "due_today": len(due_today),
-        "overdue": len(overdue),
-        "open_bugs": len(my_bugs),
-        "my_requirements": len(req_open),
-        "active_projects": len(active_projects),
+        "my_todo": my_todo,
+        "my_doing": my_doing,
+        "my_done_week": my_done_week,
+        "due_today": due_today_count,
+        "overdue": overdue_count,
+        "open_bugs": open_bugs,
+        "my_requirements": my_requirements,
+        "active_projects": active_projects,
     }
 
     # 规则化每日简报（离线可用；LLM 模式下 AI 可进一步解读）
     points: list[str] = []
-    if overdue:
-        names = "、".join(f"「{t.title}」" for t in overdue[:2])
-        points.append(f"有 {len(overdue)} 个任务已逾期：{names}{' 等' if len(overdue) > 2 else ''}，建议今天优先处理。")
-    if due_today:
-        names = "、".join(f"「{t.title}」" for t in due_today[:2])
-        points.append(f"今天有 {len(due_today)} 个任务到期：{names}。")
-    if stats["my_doing"]:
-        points.append(f"你正在推进 {stats['my_doing']} 个任务，本周已累计完成 {stats['my_done_week']} 个。")
-    if stats["open_bugs"]:
+    if overdue_count:
+        names = "、".join(f"「{t.title}」" for t in overdue_tasks[:2])
+        points.append(f"有 {overdue_count} 个任务已逾期：{names}{' 等' if overdue_count > 2 else ''}，建议今天优先处理。")
+    if due_today_count:
+        names = "、".join(f"「{t.title}」" for t in due_today_tasks[:2])
+        points.append(f"今天有 {due_today_count} 个任务到期：{names}。")
+    if my_doing:
+        points.append(f"你正在推进 {my_doing} 个任务，本周已累计完成 {my_done_week} 个。")
+    if open_bugs:
         crit = [b for b in my_bugs if b.severity in ("blocker", "critical")]
         extra = f"，其中 {len(crit)} 个为严重/致命级别" if crit else ""
-        points.append(f"与你相关的未关闭 BUG 有 {stats['open_bugs']} 个{extra}。")
-    if stats["due_today"] == 0 and stats["overdue"] == 0 and stats["my_todo"]:
-        points.append(f"今天没有到期任务，可以从待处理清单中挑选 {min(2, stats['my_todo'])} 项推进。")
+        points.append(f"与你相关的未关闭 BUG 有 {open_bugs} 个{extra}。")
+    if due_today_count == 0 and overdue_count == 0 and my_todo:
+        points.append(f"今天没有到期任务，可以从待处理清单中挑选 {min(2, my_todo)} 项推进。")
     if not points:
         points.append("当前没有紧急事项，可以整理需求池或规划下一阶段目标。")
-    suggestion = "先清掉逾期事项，再把「进行中」控制在 3 项以内。" if overdue else "保持节奏，优先推进进行中的任务。"
-    if stats["my_doing"] > 3:
+    suggestion = "先清掉逾期事项，再把「进行中」控制在 3 项以内。" if overdue_count else "保持节奏，优先推进进行中的任务。"
+    if my_doing > 3:
         suggestion = "进行中的任务偏多，建议先收口再开启新任务。"
 
     briefing = schemas.Briefing(
@@ -1453,15 +1636,11 @@ def get_dashboard(db: Session) -> schemas.DashboardOut:
             todo=[ser.task_out(t) for t in todo],
             doing=[ser.task_out(t) for t in doing],
             done=[ser.task_out(t) for t in done],
-            counts={
-                "todo": stats["my_todo"],
-                "doing": stats["my_doing"],
-                "done": len([t for t in active_tasks if t.status == "done"]),
-            },
+            counts={"todo": my_todo, "doing": my_doing, "done": my_done},
         ),
         bugs=[ser.bug_out(b) for b in my_bugs],
         activities=[ser.activity_out(a) for a in activities],
-        projects=[ser.project_out(p) for p in projects_for_dash],
+        projects=[ser.project_out(p, projects_stats.get(p.id)) for p in projects_for_dash],
         briefing=briefing,
     )
 

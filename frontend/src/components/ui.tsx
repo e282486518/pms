@@ -2,8 +2,8 @@ import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Info, ShieldAlert, X, XCircle } from "lucide-react";
-import { Button, MarkDownRenderer, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui";
-import remarkGfm from "remark-gfm";
+import { Button } from "@openuidev/react-ui/Button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openuidev/react-ui/Select";
 import { useApp } from "../lib/store";
 import { initials, labelOf } from "../lib/format";
 import type { Meta, ProjectBrief, User } from "../lib/types";
@@ -152,16 +152,6 @@ export function SelectField({
           ))}
         </SelectContent>
       </Select>
-    </div>
-  );
-}
-
-/* ---------------------------------- Markdown ---------------------------------- */
-
-export function Markdown({ text, className = "" }: { text: string; className?: string }) {
-  return (
-    <div className={`md-body ${className}`}>
-      <MarkDownRenderer textMarkdown={text} variant="clear" options={{ remarkPlugins: [remarkGfm] }} />
     </div>
   );
 }

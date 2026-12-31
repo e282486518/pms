@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, BookOpen, Bug as BugIcon, CheckCircle2, CornerDownLeft, FileSearch, FolderKanban, FolderPlus, Info, Search, Sparkles, SquareCheckBig, Users, X, XCircle } from "lucide-react";
-import { Button, Input } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
+import { Input } from "@openuidev/react-ui/Input";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { displayCode, labelOf, stripMarkdown } from "../lib/format";
 import type { EntityType, SearchItem } from "../lib/types";
-import { EntityDrawers } from "./drawers";
-import { EntityFormModal } from "./forms";
 import { Modal, Spinner } from "./ui";
+
+// 详情抽屉与表单弹层按需加载（仅在打开时才请求对应模块）
+const EntityDrawers = lazy(() => import("./drawers").then((m) => ({ default: m.EntityDrawers })));
+const EntityFormModal = lazy(() => import("./forms").then((m) => ({ default: m.EntityFormModal })));
 
 /* ============================== Toast ============================== */
 
@@ -297,10 +300,19 @@ export function CommandPalette() {
 /* ============================== 全局浮层宿主 ============================== */
 
 export function AppOverlays() {
+  const { drawer, form } = useApp();
   return (
     <>
-      <EntityDrawers />
-      <EntityFormModal />
+      {drawer && (
+        <Suspense fallback={null}>
+          <EntityDrawers />
+        </Suspense>
+      )}
+      {form && (
+        <Suspense fallback={null}>
+          <EntityFormModal />
+        </Suspense>
+      )}
       <ConfirmHost />
       <CommandPalette />
       <ToastStack />

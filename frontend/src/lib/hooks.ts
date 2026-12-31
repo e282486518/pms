@@ -37,13 +37,13 @@ export interface FilterOption {
   label: string;
 }
 
-/** 加载项目下拉选项（随 version 刷新）；allLabel 传入时在首位追加「全部项目」。 */
+/** 加载项目下拉选项（轻量接口，不统计进度 / 工时）；allLabel 传入时在首位追加「全部项目」。 */
 export function useProjectOptions(version: number, allLabel?: string, withKey = false): FilterOption[] {
   const [projects, setProjects] = useState<{ id: number; name: string; key: string }[]>([]);
   useEffect(() => {
     let cancelled = false;
     api.projects
-      .list()
+      .options()
       .then((res) => {
         if (!cancelled) setProjects(res.items.map((p) => ({ id: p.id, name: p.name, key: p.key })));
       })

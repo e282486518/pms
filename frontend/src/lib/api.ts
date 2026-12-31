@@ -17,6 +17,7 @@ import type {
   ListResponse,
   Meta,
   Project,
+  ProjectOption,
   Requirement,
   RequirementDetail,
   SearchItem,
@@ -247,6 +248,7 @@ export const api = {
 
   projects: {
     list: (params?: Record<string, unknown>) => request<ListResponse<Project>>(`/api/projects${buildQuery(params)}`),
+    options: () => request<ListResponse<ProjectOption>>("/api/projects/options"),
     get: (id: number) => request<Project>(`/api/projects/${id}`),
     create: (data: ProjectInput) => request<Project>("/api/projects", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: ProjectInput) => request<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),

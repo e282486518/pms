@@ -10,6 +10,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models
@@ -93,11 +94,17 @@ def pop_pending(db: Session, session: models.AISession, approval_id: str) -> dic
     return entry
 
 
-def find_trace_message(session: models.AISession, approval_id: str) -> models.AIMessage | None:
-    for message in session.messages:
-        for trace in message.tool_trace or []:
+def find_trace_message(db: Session, session_id: int, approval_id: str) -> tuple[int, list[Any]] | None:
+    """只查询消息 ID 与 tool_trace（不加载正文 / 思考内容等大字段）定位审批所在消息。"""
+    rows = db.execute(
+        select(models.AIMessage.id, models.AIMessage.tool_trace)
+        .where(models.AIMessage.session_id == session_id)
+        .order_by(models.AIMessage.id.desc())
+    ).all()
+    for message_id, traces in rows:
+        for trace in traces or []:
             if isinstance(trace, dict) and trace.get("approval_id") == approval_id:
-                return message
+                return int(message_id), list(traces or [])
     return None
 
 
@@ -111,11 +118,12 @@ def update_trace(
     link: str | None = None,
 ) -> None:
     """把审批结果写回消息的工具时间线，便于刷新后回看。"""
-    message = find_trace_message(session, approval_id)
-    if message is None:
+    found = find_trace_message(db, session.id, approval_id)
+    if found is None:
         return
+    message_id, existing_traces = found
     traces: list[Any] = []
-    for trace in message.tool_trace or []:
+    for trace in existing_traces:
         item = dict(trace) if isinstance(trace, dict) else trace
         if isinstance(item, dict) and item.get("approval_id") == approval_id:
             item["status"] = status
@@ -123,5 +131,8 @@ def update_trace(
             if link is not None:
                 item["link"] = link
         traces.append(item)
+    message = db.get(models.AIMessage, message_id)
+    if message is None:
+        return
     message.tool_trace = traces
     db.commit()

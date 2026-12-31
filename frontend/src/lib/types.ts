@@ -61,6 +61,15 @@ export interface EntityRef {
   title: string;
 }
 
+/** 轻量项目选项（/api/projects/options），用于下拉筛选与表单选择 */
+export interface ProjectOption {
+  id: number;
+  name: string;
+  key: string;
+  color: string;
+  status: ProjectStatus;
+}
+
 export interface Task {
   id: number;
   title: string;

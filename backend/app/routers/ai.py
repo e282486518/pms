@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, models, schemas
@@ -20,22 +20,29 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def _session_out(s: models.AISession) -> schemas.SessionOut:
+def _session_out(s: models.AISession, message_count: int | None = None) -> schemas.SessionOut:
     return schemas.SessionOut(
         id=s.id,
         title=s.title,
         created_at=s.created_at,
         updated_at=s.updated_at,
-        message_count=len(s.messages),
+        message_count=len(s.messages) if message_count is None else message_count,
     )
 
 
-def _get_session(db: Session, session_id: int, owner_id: int) -> models.AISession:
-    session = db.scalars(
-        select(models.AISession)
-        .options(selectinload(models.AISession.messages))
-        .where(models.AISession.id == session_id, models.AISession.user_id == owner_id)
-    ).first()
+def _message_count(db: Session, session_id: int) -> int:
+    return int(
+        db.scalar(select(func.count(models.AIMessage.id)).where(models.AIMessage.session_id == session_id))
+        or 0
+    )
+
+
+def _get_session(db: Session, session_id: int, owner_id: int, *, with_messages: bool = False) -> models.AISession:
+    """按需加载会话消息：仅会话详情需要完整消息，其余场景不加载消息列表。"""
+    stmt = select(models.AISession).where(models.AISession.id == session_id, models.AISession.user_id == owner_id)
+    if with_messages:
+        stmt = stmt.options(selectinload(models.AISession.messages))
+    session = db.scalars(stmt).first()
     if session is None:
         raise ops.OpError(f"会话 #{session_id} 不存在", 404)
     return session
@@ -49,13 +56,19 @@ def ai_status(db: Session = Depends(get_db)):
 @router.get("/sessions", response_model=list[schemas.SessionOut], summary="会话列表（仅当前登录成员）")
 def list_sessions(db: Session = Depends(get_db)):
     me = ops.get_current_user(db)
-    sessions = db.scalars(
-        select(models.AISession)
-        .options(selectinload(models.AISession.messages))
+    # 只聚合消息条数，不加载消息内容
+    count_subq = (
+        select(models.AIMessage.session_id.label("session_id"), func.count(models.AIMessage.id).label("message_count"))
+        .group_by(models.AIMessage.session_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(models.AISession, func.coalesce(count_subq.c.message_count, 0))
+        .outerjoin(count_subq, count_subq.c.session_id == models.AISession.id)
         .where(models.AISession.user_id == me.id)
         .order_by(models.AISession.updated_at.desc(), models.AISession.id.desc())
     ).all()
-    return [_session_out(s) for s in sessions]
+    return [_session_out(session, int(count or 0)) for session, count in rows]
 
 
 @router.post("/sessions", response_model=schemas.SessionOut, status_code=201, summary="新建会话")
@@ -66,12 +79,12 @@ def create_session(payload: schemas.SessionCreate | None = None, db: Session = D
     audit.record(db, action="新建 AI 会话", category="ai", detail=f"「{session.title}」", commit=False)
     db.commit()
     db.refresh(session)
-    return _session_out(session)
+    return _session_out(session, 0)
 
 
 @router.get("/sessions/{session_id}", response_model=schemas.SessionDetail, summary="会话详情（含历史消息）")
 def get_session(session_id: int, db: Session = Depends(get_db)):
-    session = _get_session(db, session_id, ops.get_current_user(db).id)
+    session = _get_session(db, session_id, ops.get_current_user(db).id, with_messages=True)
     return schemas.SessionDetail(
         id=session.id,
         title=session.title,
@@ -89,7 +102,7 @@ def rename_session(session_id: int, payload: schemas.SessionUpdate, db: Session 
     session.updated_at = utcnow()
     audit.record(db, action="重命名 AI 会话", category="ai", detail=f"会话 #{session_id} →「{session.title}」", commit=False)
     db.commit()
-    return _session_out(session)
+    return _session_out(session, _message_count(db, session_id))
 
 
 @router.delete("/sessions/{session_id}", status_code=204, summary="删除会话")
@@ -119,10 +132,34 @@ async def chat(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
         session = models.AISession(user_id=owner_id, title="新对话")
         db.add(session)
         db.flush()
-        session = _get_session(db, session.id, owner_id)
 
-    history = [{"role": m.role, "content": m.content} for m in session.messages if m.content and m.role in ("user", "assistant")]
-    first_user_message = len([m for m in session.messages if m.role == "user"]) == 0
+    # 只取最近 40 条消息作为对话上下文，避免长会话每次加载全部历史消息
+    recent_messages = list(
+        db.scalars(
+            select(models.AIMessage)
+            .where(models.AIMessage.session_id == session.id)
+            .order_by(models.AIMessage.id.desc())
+            .limit(40)
+        ).all()
+    )
+    recent_messages.reverse()
+    history = [
+        {"role": m.role, "content": m.content}
+        for m in recent_messages
+        if m.content and m.role in ("user", "assistant")
+    ]
+    first_user_message = (
+        int(
+            db.scalar(
+                select(func.count(models.AIMessage.id)).where(
+                    models.AIMessage.session_id == session.id,
+                    models.AIMessage.role == "user",
+                )
+            )
+            or 0
+        )
+        == 0
+    )
     if first_user_message or session.title in ("新对话", "", None):
         title = " ".join(payload.message.strip().split())
         session.title = (title[:22] + "…") if len(title) > 22 else (title or "新对话")

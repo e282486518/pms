@@ -24,13 +24,14 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { Button } from "@openuidev/react-ui";
+import { Button } from "@openuidev/react-ui/Button";
 import { api, streamChat, type StreamEventName } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { copyText, fmtDateTime, groupSessions, timeAgo } from "../lib/format";
 import type { AIMessage, AISession, ToolTrace } from "../lib/types";
 import { ApiPanel, SettingsPanel, type LatestToken } from "../components/AiPanels";
-import { Avatar, Markdown, Spinner } from "../components/ui";
+import { Avatar, Spinner } from "../components/ui";
+import { Markdown } from "../components/Markdown";
 
 type View = "chat" | "settings" | "api";
 
