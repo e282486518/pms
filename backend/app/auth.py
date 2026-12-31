@@ -208,7 +208,12 @@ class AuthContextMiddleware:
                     ip or "-",
                     request_id,
                 )
-                if audit_ctx is not None and method in audit.MUTATING_METHODS and not audit_ctx.recorded:
+                if (
+                    audit_ctx is not None
+                    and method in audit.MUTATING_METHODS
+                    and not audit_ctx.recorded
+                    and not audit.is_ignored(method, path)
+                ):
                     category, action = audit.route_action(method, path)
                     detail = f"{method} {path} · HTTP {status_code}"
                     audit.record_fallback(

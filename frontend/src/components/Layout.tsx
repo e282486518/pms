@@ -24,6 +24,7 @@ import { Input } from "@openuidev/react-ui/Input";
 import { errorMessage, useApp } from "../lib/store";
 import { Avatar, Field, Modal } from "./ui";
 import { BrandMark } from "./Brand";
+import { NotificationBell } from "./NotificationBell";
 
 const NAV_MAIN = [
   { to: "/", label: "个人看板", icon: LayoutDashboard, end: true },
@@ -281,6 +282,7 @@ export function Layout() {
               <span>搜索项目、需求、任务、BUG…</span>
               <kbd>Ctrl K</kbd>
             </button>
+            <NotificationBell />
             <a className="topbar-icon-link" href="/docs" target="_blank" rel="noreferrer" title="REST API 文档（Swagger）" aria-label="REST API 文档">
               <Braces size={16} />
             </a>

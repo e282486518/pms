@@ -27,6 +27,7 @@ import { dueInfo, fmtDate, fmtDateTime, fmtRange, labelOf, parseChecklist, prior
 import type { Activity, Bug, Comment, ListResponse, Project, Requirement, Task } from "../lib/types";
 import { Avatar, EmptyState, ErrorBlock, PageLoading, Pager, PriorityLabel, ProjectTag, StatusPill } from "../components/ui";
 import { Markdown } from "../components/Markdown";
+import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { CommentSection } from "../components/drawers";
 
 type TabKey = "overview" | "requirements" | "tasks" | "bugs" | "activities";
@@ -467,6 +468,10 @@ export function ProjectDetailPage() {
                     </button>
                   </div>
                   {renderFeed(activities.slice(0, 7))}
+                </div>
+
+                <div className="card overview-block project-attachments">
+                  <AttachmentsPanel entityType="project" entityId={project.id} />
                 </div>
 
                 <div className="card overview-block project-comments">

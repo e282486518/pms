@@ -6,6 +6,9 @@ import type {
   AIStatus,
   APIToken,
   APITokenCreated,
+  AppNotification,
+  Attachment,
+  AttachmentList,
   AuditLog,
   AuditLogQuery,
   Bug,
@@ -13,9 +16,11 @@ import type {
   BugList,
   Comment,
   DashboardData,
+  EntityType,
   ImageUploadResult,
   ListResponse,
   Meta,
+  NotificationListResponse,
   Project,
   ProjectOption,
   Requirement,
@@ -297,8 +302,57 @@ export const api = {
     },
   },
 
+  attachments: {
+    list: (entityType: EntityType, entityId: number) =>
+      request<AttachmentList>(`/api/attachments${buildQuery({ entity_type: entityType, entity_id: entityId })}`),
+    upload: (entityType: EntityType, entityId: number, file: File) => {
+      const form = new FormData();
+      form.append("entity_type", entityType);
+      form.append("entity_id", String(entityId));
+      form.append("file", file);
+      return request<Attachment>("/api/attachments", { method: "POST", body: form });
+    },
+    remove: (id: number) => request<void>(`/api/attachments/${id}`, { method: "DELETE" }),
+    download: async (id: number, filename: string): Promise<void> => {
+      let res: Response;
+      try {
+        res = await fetch(`/api/attachments/${id}/download`, { headers: authHeaders() });
+      } catch {
+        throw new ApiError("无法连接到后端服务，请确认服务已启动。", 0);
+      }
+      if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      if (!res.ok) {
+        let message = `下载失败（${res.status}）`;
+        try {
+          const data = (await res.json()) as { detail?: unknown };
+          if (typeof data?.detail === "string") message = data.detail;
+        } catch {
+          /* ignore */
+        }
+        throw new ApiError(message, res.status);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename || "附件";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+  },
+
   auditLogs: {
     list: (params?: AuditLogQuery) => request<ListResponse<AuditLog>>(`/api/audit-logs${buildQuery(params as Record<string, unknown>)}`),
+  },
+
+  notifications: {
+    list: (params?: { unread_only?: boolean; limit?: number }) =>
+      request<NotificationListResponse>(`/api/notifications${buildQuery(params as Record<string, unknown>)}`),
+    unreadCount: () => request<{ count: number }>("/api/notifications/unread-count"),
+    markRead: (id: number) => request<AppNotification>(`/api/notifications/${id}/read`, { method: "POST" }),
+    markAllRead: () => request<{ updated: number }>("/api/notifications/read-all", { method: "POST" }),
   },
 
   ai: {

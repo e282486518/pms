@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     # 可选：自定义访问域名（如 CDN / 绑定域名）；留空时按 https://{bucket}.{endpoint} 生成完整链接
     oss_public_base_url: str = ""
     oss_upload_prefix: str = "pms/images"
+    oss_attachment_prefix: str = "pms/attachments"
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),

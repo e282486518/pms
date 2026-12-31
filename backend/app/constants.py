@@ -52,6 +52,7 @@ AUDIT_CATEGORIES: dict[str, str] = {
     "ai": "AI 助手",
     "token": "API 令牌",
     "upload": "上传",
+    "attachment": "附件",
     "agent": "外部 Agent",
     "other": "其他",
 }

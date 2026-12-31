@@ -30,7 +30,7 @@ from ..constants import (
     TASK_STATUSES,
 )
 from ..utils import local_today, utcnow
-from . import audit
+from . import audit, notifications
 from . import serializers as ser
 from .tx import commit as _commit
 
@@ -151,7 +151,12 @@ def log_activity(
     db.add(activity)
     # 所有业务操作（UI / REST / AI 工具 / 外部 Agent）同时写入管理员审计日志，
     # commit=False：由调用方随业务写入一起提交，保证事务一致。
-    category = "comment" if action.startswith("评论") else entity_type
+    if action.startswith("评论"):
+        category = "comment"
+    elif "附件" in action:
+        category = "attachment"
+    else:
+        category = entity_type
     if category not in AUDIT_CATEGORIES:
         category = "other"
     audit.record(
@@ -469,6 +474,8 @@ def delete_project(db: Session, project_id: int, actor_id: int | None = None) ->
                 db.delete(c)
             for a in db.scalars(select(models.Activity).where(models.Activity.entity_type == etype, models.Activity.entity_id.in_(ids))).all():
                 db.delete(a)
+            for att in db.scalars(select(models.Attachment).where(models.Attachment.entity_type == etype, models.Attachment.entity_id.in_(ids))).all():
+                db.delete(att)
     if actor:
         log_activity(
             db,
@@ -681,6 +688,8 @@ def delete_requirement(db: Session, requirement_id: int, actor_id: int | None = 
         db.delete(c)
     for a in db.scalars(select(models.Activity).where(models.Activity.entity_type == "requirement", models.Activity.entity_id == req.id)).all():
         db.delete(a)
+    for att in db.scalars(select(models.Attachment).where(models.Attachment.entity_type == "requirement", models.Attachment.entity_id == req.id)).all():
+        db.delete(att)
     if actor:
         log_activity(
             db,
@@ -1065,6 +1074,8 @@ def delete_task(db: Session, task_id: int, actor_id: int | None = None) -> None:
         db.delete(c)
     for a in db.scalars(select(models.Activity).where(models.Activity.entity_type == "task", models.Activity.entity_id == task.id)).all():
         db.delete(a)
+    for att in db.scalars(select(models.Attachment).where(models.Attachment.entity_type == "task", models.Attachment.entity_id == task.id)).all():
+        db.delete(att)
     if actor:
         log_activity(
             db,
@@ -1376,6 +1387,8 @@ def delete_bug(db: Session, bug_id: int, actor_id: int | None = None) -> None:
         db.delete(c)
     for a in db.scalars(select(models.Activity).where(models.Activity.entity_type == "bug", models.Activity.entity_id == bug.id)).all():
         db.delete(a)
+    for att in db.scalars(select(models.Attachment).where(models.Attachment.entity_type == "bug", models.Attachment.entity_id == bug.id)).all():
+        db.delete(att)
     if actor:
         log_activity(
             db,
@@ -1433,6 +1446,14 @@ def add_comment(
         action=f"评论了{entity_label}",
         detail=(getattr(entity, "title", None) or getattr(entity, "name", ""))[:60] + "：" + text[:120].replace("\n", " "),
     )
+    notifications.notify_comment(
+        db,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        entity=entity,
+        commenter=user,
+        content=text,
+    )
     _commit(db)
     comment = db.scalars(select(models.Comment).options(joinedload(models.Comment.user)).where(models.Comment.id == comment.id)).first()
     return comment
@@ -1447,6 +1468,124 @@ def get_comments(db: Session, entity_type: str, entity_id: int) -> list[models.C
             .order_by(models.Comment.id.asc())
         ).all()
     )
+
+
+# ---------------------------------------------------------------------------
+# 附件
+# ---------------------------------------------------------------------------
+
+_ATTACHMENT_MODELS = {
+    "project": models.Project,
+    "requirement": models.Requirement,
+    "task": models.Task,
+    "bug": models.Bug,
+}
+
+
+def ensure_attachment_entity(db: Session, entity_type: str, entity_id: int):
+    """校验附件关联的实体存在并返回实体对象。"""
+    if entity_type not in ENTITY_LABELS or entity_type not in _ATTACHMENT_MODELS:
+        raise OpError(f"不支持的实体类型：{entity_type}")
+    entity = db.get(_ATTACHMENT_MODELS[entity_type], entity_id)
+    if entity is None:
+        raise OpError(f"{ENTITY_LABELS[entity_type]} #{entity_id} 不存在", 404)
+    return entity
+
+
+def _attachment_project_id(entity_type: str, entity) -> int | None:
+    if entity_type == "project":
+        return entity.id
+    return getattr(entity, "project_id", None)
+
+
+def _attachment_entity_title(entity) -> str:
+    return (getattr(entity, "title", None) or getattr(entity, "name", "") or "")[:60]
+
+
+def list_attachments(db: Session, entity_type: str, entity_id: int) -> list[models.Attachment]:
+    ensure_attachment_entity(db, entity_type, entity_id)
+    return list(
+        db.scalars(
+            select(models.Attachment)
+            .options(joinedload(models.Attachment.uploader))
+            .where(models.Attachment.entity_type == entity_type, models.Attachment.entity_id == entity_id)
+            .order_by(models.Attachment.id.asc())
+        ).unique().all()
+    )
+
+
+def get_attachment(db: Session, attachment_id: int) -> models.Attachment:
+    attachment = db.scalars(
+        select(models.Attachment)
+        .options(joinedload(models.Attachment.uploader))
+        .where(models.Attachment.id == attachment_id)
+    ).first()
+    if attachment is None:
+        raise OpError(f"附件 #{attachment_id} 不存在", 404)
+    return attachment
+
+
+def create_attachment(
+    db: Session,
+    *,
+    entity_type: str,
+    entity_id: int,
+    name: str,
+    url: str,
+    object_key: str,
+    size: int,
+    content_type: str,
+    user_id: int | None = None,
+) -> models.Attachment:
+    entity = ensure_attachment_entity(db, entity_type, entity_id)
+    user = db.get(models.User, user_id) if user_id else get_current_user(db)
+    attachment = models.Attachment(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        name=(name or "附件")[:255],
+        url=url[:500],
+        object_key=(object_key or "")[:300],
+        size=max(0, int(size or 0)),
+        content_type=(content_type or "application/octet-stream")[:120],
+        uploader_id=user.id if user else None,
+        created_at=utcnow(),
+    )
+    db.add(attachment)
+    db.flush()
+    log_activity(
+        db,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        project_id=_attachment_project_id(entity_type, entity),
+        actor_id=user.id if user else None,
+        action="上传了附件",
+        detail=f"「{_attachment_entity_title(entity)}」· 「{attachment.name}」",
+    )
+    _commit(db)
+    return get_attachment(db, attachment.id)
+
+
+def delete_attachment(db: Session, attachment_id: int) -> str:
+    """删除附件记录并写入动态 / 审计日志；返回 OSS object key 供调用方清理对象。"""
+    attachment = get_attachment(db, attachment_id)
+    actor = get_current_user(db)
+    entity_type, entity_id = attachment.entity_type, attachment.entity_id
+    entity = db.get(_ATTACHMENT_MODELS.get(entity_type), entity_id) if entity_type in _ATTACHMENT_MODELS else None
+    name = attachment.name
+    object_key = attachment.object_key or ""
+    title = _attachment_entity_title(entity) if entity is not None else f"#{entity_id}"
+    db.delete(attachment)
+    log_activity(
+        db,
+        entity_type=entity_type if entity_type in _ATTACHMENT_MODELS else "project",
+        entity_id=entity_id if entity_type in _ATTACHMENT_MODELS else 0,
+        project_id=_attachment_project_id(entity_type, entity) if entity is not None else None,
+        actor_id=actor.id if actor else None,
+        action="删除了附件",
+        detail=f"「{title}」· 「{name}」",
+    )
+    _commit(db)
+    return object_key
 
 
 # ---------------------------------------------------------------------------

@@ -40,6 +40,35 @@ def comment_out(c: models.Comment) -> schemas.CommentOut:
     )
 
 
+def attachment_out(a: models.Attachment) -> schemas.AttachmentOut:
+    return schemas.AttachmentOut(
+        id=a.id,
+        entity_type=a.entity_type,
+        entity_id=a.entity_id,
+        name=a.name,
+        url=a.url,
+        size=a.size,
+        content_type=a.content_type,
+        uploader=user_out(a.uploader),
+        created_at=a.created_at,
+    )
+
+
+def notification_out(n: models.Notification) -> schemas.NotificationOut:
+    return schemas.NotificationOut(
+        id=n.id,
+        type=n.type,
+        title=n.title,
+        content=n.content,
+        link=n.link,
+        entity_type=n.entity_type,
+        entity_id=n.entity_id,
+        is_read=n.is_read,
+        actor=user_out(n.actor),
+        created_at=n.created_at,
+    )
+
+
 def activity_out(a: models.Activity) -> schemas.ActivityOut:
     return schemas.ActivityOut(
         id=a.id,

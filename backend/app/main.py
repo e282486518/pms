@@ -12,7 +12,7 @@ from .auth import AuthContextMiddleware, require_user
 from .config import PROJECT_DIR, settings
 from .database import engine, init_db
 from .logging_setup import setup_logging
-from .routers import agent, ai, audit, auth, bugs, core, projects, requirements, tasks, uploads, users
+from .routers import agent, ai, attachments, audit, auth, bugs, core, notifications, projects, requirements, tasks, uploads, users
 from .seed import seed_if_empty
 from .services.ops import OpError
 
@@ -53,6 +53,8 @@ TAGS_METADATA = [
     {"name": "BUG", "description": "缺陷 CRUD、严重程度、复现步骤与解决方案"},
     {"name": "AI 助手", "description": "按成员隔离的会话、SSE 对话、模型设置（仅管理员）与 API 令牌"},
     {"name": "上传", "description": "图片上传到阿里云 OSS，返回完整访问链接"},
+    {"name": "附件", "description": "项目 / 需求 / 任务 / BUG 附件上传到阿里云 OSS、列表、下载与删除"},
+    {"name": "通知", "description": "站内通知：评论 @ 提及与负责人评论提醒，未读数量、标记已读"},
     {"name": "Agent API（外部 AI 接入）", "description": "供外部 AI 读取任务列表、认领、完成任务（X-API-Key）"},
 ]
 
@@ -96,7 +98,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(agent.router)
     # 需要登录的路由：所有业务接口
-    for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router, uploads.router):
+    for router in (core.router, projects.router, requirements.router, tasks.router, bugs.router, ai.router, uploads.router, attachments.router, notifications.router):
         app.include_router(router, dependencies=[Depends(require_user)])
     # 管理员专属：成员管理与操作日志
     app.include_router(users.router)

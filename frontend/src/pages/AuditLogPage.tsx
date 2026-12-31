@@ -19,6 +19,7 @@ const FALLBACK_CATEGORIES: Record<string, string> = {
   ai: "AI 助手",
   token: "API 令牌",
   upload: "上传",
+  attachment: "附件",
   agent: "外部 Agent",
   other: "其他",
 };
@@ -34,6 +35,7 @@ const CATEGORY_TONE: Record<string, string> = {
   ai: "pill-purple",
   token: "pill-amber",
   upload: "pill-blue",
+  attachment: "pill-blue",
   agent: "pill-amber",
   other: "pill-gray",
 };

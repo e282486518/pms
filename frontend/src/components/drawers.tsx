@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   ArrowUpRight,
+  AtSign,
   BookOpen,
   Bug as BugIcon,
   CalendarDays,
@@ -30,10 +31,11 @@ import { TextArea } from "@openuidev/react-ui/TextArea";
 import { api } from "../lib/api";
 import { errorMessage, useApp } from "../lib/store";
 import { dueInfo, fmtDate, fmtDateTime, labelOf, parseChecklist, stripMarkdown, timeAgo } from "../lib/format";
-import type { BugDetail, Comment, RequirementDetail, TaskDetail } from "../lib/types";
+import type { BugDetail, Comment, RequirementDetail, TaskDetail, User } from "../lib/types";
 import { Avatar, DrawerShell, ErrorBlock, InfoRow, PriorityLabel, ProjectTag, Spinner, StatusPill } from "./ui";
 import { Markdown } from "./Markdown";
 import { MarkdownImageButton } from "./MarkdownImageButton";
+import { AttachmentsPanel } from "./AttachmentsPanel";
 
 export function EntityDrawers() {
   const { drawer, closeDrawer } = useApp();
@@ -92,7 +94,18 @@ export function CommentSection({
   const { meta, invalidate, toast } = useApp();
   const [content, setContent] = useState("");
   const [posting, setPosting] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
   const me = meta?.current_user;
+  const mentionCandidates = (meta?.users ?? []).filter((u) => !u.is_ai && u.id !== me?.id);
+
+  const insertMention = (user: User) => {
+    setContent((prev) => {
+      const base = prev.replace(/\s+$/, "");
+      const prefix = base ? `${base} ` : "";
+      return `${prefix}@${user.name} `;
+    });
+    setMentionOpen(false);
+  };
 
   const submit = async () => {
     const text = content.trim();
@@ -154,7 +167,7 @@ export function CommentSection({
             rows={1}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="写下评论…（支持 Markdown 与图片，Ctrl + Enter 发送）"
+            placeholder="写下评论…（支持 Markdown、图片与 @成员，Ctrl + Enter 发送）"
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
@@ -162,7 +175,28 @@ export function CommentSection({
               }
             }}
           />
-          <MarkdownImageButton value={content} onChange={setContent} label="插入图片" />
+          <div className="mention-row">
+            <MarkdownImageButton value={content} onChange={setContent} label="插入图片" />
+            <button
+              type="button"
+              className="md-image-btn"
+              onClick={() => setMentionOpen((v) => !v)}
+              disabled={mentionCandidates.length === 0}
+              title="提及成员：对方会收到站内通知"
+            >
+              <AtSign size={14} /> 提及成员
+            </button>
+          </div>
+          {mentionOpen && mentionCandidates.length > 0 && (
+            <div className="mention-picker">
+              {mentionCandidates.map((u) => (
+                <button key={u.id} type="button" className="mention-option" onClick={() => insertMention(u)}>
+                  <Avatar user={u} size="xs" />
+                  <span>{u.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <Button
           variant="primary"
@@ -449,6 +483,8 @@ function TaskDrawer({ id, onClose }: { id: number; onClose: () => void }) {
           </div>
         )}
 
+        <AttachmentsPanel entityType="task" entityId={task.id} />
+
         <CommentSection entityType="task" entityId={task.id} comments={task.comments} onPosted={load} />
       </div>
     </DrawerShell>
@@ -701,6 +737,8 @@ function RequirementDrawer({ id, onClose }: { id: number; onClose: () => void })
           )}
         </div>
 
+        <AttachmentsPanel entityType="requirement" entityId={req.id} />
+
         <CommentSection entityType="requirement" entityId={req.id} comments={req.comments} onPosted={load} />
       </div>
     </DrawerShell>
@@ -950,6 +988,8 @@ function BugDrawer({ id, onClose }: { id: number; onClose: () => void }) {
             </div>
           </div>
         )}
+
+        <AttachmentsPanel entityType="bug" entityId={bug.id} />
 
         <CommentSection entityType="bug" entityId={bug.id} comments={bug.comments} onPosted={load} />
       </div>

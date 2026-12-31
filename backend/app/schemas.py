@@ -101,6 +101,50 @@ class CommentOut(BaseModel):
     created_at: UTCDateTime
 
 
+class AttachmentOut(BaseModel):
+    id: int
+    entity_type: str
+    entity_id: int
+    name: str
+    url: str
+    size: int
+    content_type: str
+    uploader: UserOut | None = None
+    created_at: UTCDateTime
+
+
+class AttachmentList(BaseModel):
+    items: list[AttachmentOut]
+    total: int
+
+
+class NotificationOut(BaseModel):
+    id: int
+    type: str
+    title: str
+    content: str = ""
+    link: str = ""
+    entity_type: str = ""
+    entity_id: int = 0
+    is_read: bool = False
+    actor: UserOut | None = None
+    created_at: UTCDateTime
+
+
+class NotificationList(BaseModel):
+    items: list[NotificationOut]
+    total: int
+    unread: int
+
+
+class UnreadCountOut(BaseModel):
+    count: int
+
+
+class MarkAllReadOut(BaseModel):
+    updated: int
+
+
 class ActivityOut(BaseModel):
     id: int
     entity_type: str

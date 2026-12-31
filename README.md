@@ -34,7 +34,9 @@
 | **AI 助手** | 一个对话框完成全部站点操作：需求挖掘澄清（5 问向导）、任务分解、读取任务并自动完成、查询 / 新建 / 更新项目、需求、任务、BUG；支持模型模式与本地模式；**会话按成员隔离**；工具调用时间线可视化 |
 | **模型配置（仅管理员）** | 管理员在「AI 助手 → 模型设置」配置 DeepSeek / OpenAI / 通义千问 / 自定义 OpenAI 兼容服务，测试连接、清除 Key；**全局生效，所有成员默认共用该模型**；Key 仅保存在服务端且永不回显明文；普通成员只看到当前模型名称 |
 | **API 接入** | 为外部 AI 编程助手生成 API 令牌，提供「读取任务 → 认领 → 提交完成说明」的 Agent API、接入指南、能力清单与可复制的提示词 / curl 示例 |
-| **操作日志（仅管理员）** | 登录、项目 / 需求 / 任务 / BUG / 评论变更、成员管理、模型设置、API 令牌、上传与外部 Agent 操作全部写入审计日志；支持分类筛选、关键词搜索与分页，仅管理员可见（侧栏「管理 → 操作日志」） |
+| **操作日志（仅管理员）** | 登录、项目 / 需求 / 任务 / BUG / 评论变更、成员管理、模型设置、API 令牌、上传、附件与外部 Agent 操作全部写入审计日志；支持分类筛选、关键词搜索与分页，仅管理员可见（侧栏「管理 → 操作日志」） |
+| **附件** | 项目 / 需求 / 任务 / BUG 支持上传多个附件（阿里云 OSS，单文件最大 50MB，白名单校验）；详情页 / 项目概览可查看、下载（后端代理并强制 `Content-Disposition: attachment`，保留原始文件名）与删除；附件操作写入协作动态与操作日志，删除实体时级联清理附件记录 |
+| **站内通知与 @ 提及** | 评论支持 `@姓名` 提及成员（评论输入区提供成员选择）；被提及成员与实体负责人会收到站内通知（去重、不通知自己与内置 AI）；顶栏铃铛显示未读角标并每 30 秒轮询，面板支持点击跳转并标记已读、全部已读；标记已读不计入操作审计 |
 | **全局体验** | `Ctrl/⌘ + K` 全局搜索与「问小舟」、顶栏快速新建、Toast 提示、确认弹窗、响应式布局（1180px 以下侧栏收起为图标栏） |
 
 ## 界面预览
@@ -358,7 +360,7 @@ pms/
 │   │   ├── logging_setup.py   # 日志格式与输出配置（控制台 + 可选 LOG_FILE）
 │   │   ├── config.py          # pydantic-settings 配置（.env / 环境变量）
 │   │   ├── database.py        # 引擎与会话（SQLite WAL / MySQL 连接池）、旧库结构检查
-│   │   ├── models.py          # SQLAlchemy 2 模型（13 张表，含 audit_logs）
+│   │   ├── models.py          # SQLAlchemy 2 模型（15 张表，含 audit_logs、attachments、notifications）
 │   │   ├── schemas.py         # Pydantic 请求/响应模型与 OpenAPI 说明
 │   │   ├── constants.py       # 枚举与中文标签
 │   │   ├── seed.py            # 演示数据（含演示账号）；python -m app.seed --reset
@@ -370,8 +372,8 @@ pms/
 │   │   │   ├── ai_tools.py    # 25 个 AI 工具定义与执行器
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
-│   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / agent / common（共享评论路由）
-│   ├── tests/                 # pytest 端到端测试（6 个文件、30 项）
+│   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / attachments / notifications / agent / common（共享评论路由）
+│   ├── tests/                 # pytest 端到端测试（8 个文件、35 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
@@ -425,6 +427,8 @@ pms/
 | `ai_settings` | base_url, api_key, model | 全局模型配置（单行）；仅管理员可读写，保存后所有成员共用 |
 | `api_tokens` | created_by_id, name, prefix, token_hash(唯一), last_used_at, revoked_at | 外部 Agent 令牌（SHA-256 哈希）；`me` 解析为令牌创建者 |
 | `audit_logs` | created_at, user_id, user_name, category, action, detail, entity_type/id, method, path, status_code, ip, request_id | 操作审计日志；记录登录、业务操作、管理员操作与兜底写请求，仅管理员可查询 |
+| `attachments` | entity_type, entity_id, name, url, object_key, size, content_type, uploader_id, created_at | 项目 / 需求 / 任务 / BUG 附件；文件存储于阿里云 OSS，下载由后端代理并强制以附件形式返回 |
+| `notifications` | user_id, actor_id, type(mention/comment), entity_type/id, title, content, link, is_read, created_at | 站内通知；评论 @ 提及与实体负责人评论提醒，按成员隔离，支持未读数与标记已读 |
 
 所有日期时间以「无时区 UTC」入库、序列化为带 `Z` 的 ISO 时间，业务日期（截止 / 今天 / 逾期）按 `APP_TZ`（默认东八区）计算，兼容 SQLite 与 MySQL。
 
@@ -473,7 +477,7 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 30 passed（6 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 35 passed（8 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
 #            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
@@ -481,7 +485,8 @@ python -m pytest -q
 #            Markdown 图片内容与上传接口 / 操作日志（仅管理员、覆盖业务与登录记录、不落密码） /
 #            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计 /
 #            健康检查数据库探测 / 项目列表分页与统计 / 项目轻量选项接口 / 看板列表与统计一致性 / AI 会话消息数聚合 /
-#            Agent 令牌 last_used_at 写库节流
+#            Agent 令牌 last_used_at 写库节流 / 附件上传、列表、下载与删除 / 附件白名单与大小限制 / 删除实体级联清理附件 /
+#            @提及解析（中文姓名、跳过 AI）/ 评论通知（提及优先去重、负责人提醒）/ 未读数量与标记已读、越权隔离
 
 # 前端类型检查与构建
 cd frontend
@@ -503,6 +508,8 @@ npm run build
 - 模型 Key 不回显、留空不覆盖、可清除回退本地模式
 - 操作日志：管理员可查询、普通成员 403；项目 / 评论 / 登录失败 / 成员管理操作均有记录且不含密码明文
 - BUG 列表统计由后端聚合返回，分页不改变统计、筛选条件同步生效；项目详情页需求 / 任务 / BUG 改为服务端分页
+- 附件：上传到阿里云 OSS 并关联项目 / 需求 / 任务 / BUG；可列表、下载（保留原始文件名、强制 attachment）与删除；扩展名白名单与 50MB 限制；操作写入动态与操作日志；删除实体时级联清理附件记录
+- 站内通知：评论中 `@姓名` 提及成员或评论实体时通知相关负责人（不通知自己与 AI）；通知列表 / 未读数 / 单条已读 / 全部已读按成员隔离；标记已读不产生操作审计日志
 
 ## 设计取舍与后续路线
 

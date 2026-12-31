@@ -103,6 +103,41 @@ export interface Comment {
   created_at: string;
 }
 
+export interface Attachment {
+  id: number;
+  entity_type: EntityType;
+  entity_id: number;
+  name: string;
+  url: string;
+  size: number;
+  content_type: string;
+  uploader: User | null;
+  created_at: string;
+}
+
+export interface AttachmentList extends ListResponse<Attachment> {
+  items: Attachment[];
+}
+
+export interface AppNotification {
+  id: number;
+  type: "mention" | "comment" | string;
+  title: string;
+  content: string;
+  link: string;
+  entity_type: EntityType | "";
+  entity_id: number;
+  is_read: boolean;
+  actor: User | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: AppNotification[];
+  total: number;
+  unread: number;
+}
+
 export interface TaskDetail extends Task {
   comments: Comment[];
 }

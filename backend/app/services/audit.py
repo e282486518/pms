@@ -157,6 +157,8 @@ _ROUTE_ACTIONS: list[tuple[str, re.Pattern[str], str, str]] = [
     ("POST", re.compile(r"^/api/ai/tokens$"), "token", "创建 API 令牌"),
     ("DELETE", re.compile(r"^/api/ai/tokens/\d+$"), "token", "撤销 API 令牌"),
     ("POST", re.compile(r"^/api/uploads/image$"), "upload", "上传图片"),
+    ("POST", re.compile(r"^/api/attachments$"), "attachment", "上传附件"),
+    ("DELETE", re.compile(r"^/api/attachments/\d+$"), "attachment", "删除附件"),
     ("POST", re.compile(r"^/api/agent/tasks/\d+/claim$"), "agent", "认领任务（外部 Agent）"),
     ("POST", re.compile(r"^/api/agent/tasks/\d+/complete$"), "agent", "提交完成说明（外部 Agent）"),
     ("POST", re.compile(r"^/api/agent/tasks/\d+/comment$"), "agent", "追加任务评论（外部 Agent）"),
@@ -169,6 +171,18 @@ def route_action(method: str, path: str) -> tuple[str, str]:
         if m == upper and pattern.match(path or ""):
             return category, action
     return "other", f"{upper} {path}".strip()
+
+
+# 标记通知已读属于个人高频操作，不写入操作审计日志（避免污染审计记录）
+_IGNORED_PATTERNS = [
+    ("POST", re.compile(r"^/api/notifications/\d+/read$")),
+    ("POST", re.compile(r"^/api/notifications/read-all$")),
+]
+
+
+def is_ignored(method: str, path: str) -> bool:
+    upper = (method or "").upper()
+    return any(m == upper and pattern.match(path or "") for m, pattern in _IGNORED_PATTERNS)
 
 
 def record_fallback(ctx: RequestAudit, *, action: str, category: str, detail: str, status_code: int) -> None:
