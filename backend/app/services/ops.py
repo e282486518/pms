@@ -1896,14 +1896,26 @@ def revoke_token(db: Session, token_id: int) -> None:
         _commit(db)
 
 
+# Agent 令牌 last_used_at 仅用于后台展示，按时间窗口节流写库（与登录会话 last_seen_at 保持一致的 5 分钟窗口）
+AGENT_TOKEN_TOUCH_INTERVAL_SECONDS = 300
+
+
 def verify_api_token(db: Session, raw_token: str) -> models.APIToken | None:
+    """校验 Agent API 令牌。
+
+    last_used_at 只用于展示，不必每个请求都精确更新：距上次记录不足 5 分钟时只读不写，
+    避免外部 Agent 高频轮询时每个请求都产生一次 UPDATE + commit（SQLite 单写者锁、MySQL 行锁与 binlog 写放大）。
+    """
     if not raw_token:
         return None
     token = db.scalar(select(models.APIToken).where(models.APIToken.token_hash == _token_hash(raw_token)))
     if token is None or token.revoked_at is not None:
         return None
-    token.last_used_at = utcnow()
-    _commit(db)
+    now = utcnow()
+    last = token.last_used_at
+    if last is None or (now - last).total_seconds() >= AGENT_TOKEN_TOUCH_INTERVAL_SECONDS:
+        token.last_used_at = now
+        _commit(db)
     return token
 
 

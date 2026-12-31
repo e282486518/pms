@@ -371,7 +371,7 @@ pms/
 │   │   │   ├── llm_agent.py   # OpenAI 兼容模型：系统提示词、流式工具调用、错误映射
 │   │   │   └── local_agent.py # 本地模式：意图路由、澄清向导、拆解、自动完成
 │   │   └── routers/           # auth / users / audit / core / projects / requirements / tasks / bugs / ai / agent / common（共享评论路由）
-│   ├── tests/                 # pytest 端到端测试（6 个文件、29 项）
+│   ├── tests/                 # pytest 端到端测试（6 个文件、30 项）
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
@@ -473,14 +473,15 @@ pms/
 # 后端测试（使用独立的临时 SQLite 库，不污染演示数据；默认以管理员登录）
 cd backend
 python -m pytest -q
-# 29 passed（6 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
+# 30 passed（6 个测试文件）：站点与筛选 / 校验错误 / CRUD 与状态流转 / Agent API 全流程与撤销 /
 #            本地模式澄清-拆解-自动完成 / 指令与已有需求澄清 / 模型设置掩码与清除 /
 #            未登录 401 与登录失败 / 个人资料与退出登录 / 普通成员与管理员权限 /
 #            成员管理（添加、编辑、重置密码、删除、最后管理员保护） / 全局模型配置共享 /
 #            AI 工具审批、只读守卫与事务回滚 / 审批卡片 approve 与 reject 接口 /
 #            Markdown 图片内容与上传接口 / 操作日志（仅管理员、覆盖业务与登录记录、不落密码） /
 #            BUG 聚合统计（分页不影响统计、筛选同步生效） / 项目状态分布统计 /
-#            健康检查数据库探测 / 项目列表分页与统计 / 项目轻量选项接口 / 看板列表与统计一致性 / AI 会话消息数聚合
+#            健康检查数据库探测 / 项目列表分页与统计 / 项目轻量选项接口 / 看板列表与统计一致性 / AI 会话消息数聚合 /
+#            Agent 令牌 last_used_at 写库节流
 
 # 前端类型检查与构建
 cd frontend

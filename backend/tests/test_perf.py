@@ -1,4 +1,9 @@
-"""健康检查、分页与聚合查询相关接口测试。"""
+"""健康检查、分页、聚合查询与令牌节流相关接口测试。"""
+
+from datetime import datetime
+
+from app import models
+from app.database import SessionLocal
 
 
 def test_health_probe_checks_database(client):
@@ -64,3 +69,41 @@ def test_ai_session_message_count_aggregate(client):
     renamed = client.patch(f"/api/ai/sessions/{sid}", json={"title": "重命名计数聚合测试"}).json()
     assert renamed["message_count"] == detail["message_count"]
     assert client.delete(f"/api/ai/sessions/{sid}").status_code == 204
+
+
+def test_agent_token_last_used_at_is_throttled(client):
+    created = client.post("/api/ai/tokens", json={"name": "节流测试令牌"})
+    assert created.status_code == 201, created.text
+    token_data = created.json()
+    token_id = token_data["id"]
+    headers = {"X-API-Key": token_data["token"]}
+
+    def listed_last_used() -> str | None:
+        tokens = client.get("/api/ai/tokens").json()
+        return next(t for t in tokens if t["id"] == token_id)["last_used_at"]
+
+    assert listed_last_used() is None
+
+    # 首次使用写入 last_used_at
+    assert client.get("/api/agent/tasks", headers=headers).status_code == 200
+    first = listed_last_used()
+    assert first is not None
+
+    # 5 分钟窗口内再次请求：只读不写，last_used_at 保持不变
+    assert client.get("/api/agent/tasks", headers=headers).status_code == 200
+    assert listed_last_used() == first
+
+    # 超过窗口后再次请求会刷新 last_used_at
+    db = SessionLocal()
+    try:
+        row = db.get(models.APIToken, token_id)
+        row.last_used_at = datetime(2020, 1, 1, 0, 0, 0)
+        db.commit()
+    finally:
+        db.close()
+    assert listed_last_used() == "2020-01-01T00:00:00Z"
+    assert client.get("/api/agent/tasks", headers=headers).status_code == 200
+    refreshed = listed_last_used()
+    assert refreshed is not None and refreshed != "2020-01-01T00:00:00Z"
+
+    assert client.delete(f"/api/ai/tokens/{token_id}").status_code == 204

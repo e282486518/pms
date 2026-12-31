@@ -20,11 +20,6 @@
 - **风险**：并发上传或多人同时对话时阻塞事件循环，接口整体变慢。
 - **建议**：OSS 改 `httpx.AsyncClient`；流式会话中的 DB/工具调用放到 `run_in_threadpool` 或独立线程 worker 执行。
 
-### 5. `verify_api_token` 每次 Agent 请求都写库
-- **现状**：`backend/app/services/ops.py` 中 `verify_api_token` 每次更新 `last_used_at` 并 commit。
-- **风险**：高频 Agent 轮询造成写放大（SQLite 下尤为明显）。
-- **建议**：按时间窗口节流（如距上次更新超过 5 分钟才写库），或异步批量更新。
-
 ## 二、性能与可扩展性
 
 ### 8. 关键词搜索全表 `LIKE '%kw%'`
@@ -63,6 +58,7 @@
 | 编号 | 内容 | 主要改动 |
 | --- | --- | --- |
 | 4 | 认证中间件单次会话与用户复用、日志与异常记录 | `backend/app/auth.py`：令牌解析合并为单次联表查询；用户对象写入 `request.state` 供 `require_user` 复用；增加请求日志、异常堆栈、`X-Request-ID` 响应头；新增 `logging_setup.py` 与 `LOG_LEVEL` / `LOG_FILE` 配置 |
+| 5 | Agent 令牌 `last_used_at` 写库节流 | `ops.verify_api_token` 仅在首次使用或距上次记录超过 5 分钟（`AGENT_TOKEN_TOUCH_INTERVAL_SECONDS = 300`，与登录会话 `last_seen_at` 窗口一致）时更新 `last_used_at` 并提交；窗口内请求只读不写，消除外部 Agent 高频轮询导致的写放大与锁竞争；新增节流行为测试 |
 | 新增 | 管理员操作审计日志 | 新增 `audit_logs` 表与 `services/audit.py`；业务操作经 `ops.log_activity` 自动写入，登录 / 成员 / 模型设置 / 令牌 / 上传 / AI 会话显式写入，中间件对未覆盖的写请求兜底记录；新增管理员专属 `GET /api/audit-logs` 与前端「管理 → 操作日志」页面 `/audit-logs` |
 | 6 | 项目 / 看板统计 SQL 聚合与项目分页 | `PROJECT_LOADS` 不再加载需求 / 任务 / BUG 子表；新增 `ops.project_stats_map`（SQL GROUP BY 批量统计）与 `ops.count_projects`；`GET /api/projects` 支持 `limit/offset`；新增轻量 `GET /api/projects/options`（仅 ID / 名称 / 标识 / 颜色 / 状态，不统计进度 / 工时），需求、任务、BUG 页面筛选与表单选择改用该接口；`get_dashboard` 改为数据库侧计数、排序与截断（仅取所需前几条），AI 工具与本地向导同步复用聚合结果 |
 | 7 | AI 会话与消息按需加载 | 会话列表改为 SQL 聚合消息条数（不加载消息正文）；`_get_session` 默认不预加载消息，仅会话详情按需加载；对话上下文只查询最近 40 条消息；审批 `update_trace` 只查消息 ID + tool_trace 定位，不加载正文 / 思考内容；`AISession.messages` 增加 `passive_deletes=True` 由数据库级联删除 |
